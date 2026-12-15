@@ -7,10 +7,7 @@ docker rm -f priorus-gentoo >/dev/null 2>&1
 exec docker run --rm --name priorus-gentoo --memory 2g -v "$here":/src:ro gentoo/stage3:latest bash -c '
 set -u; cp -r /src /sp; cd /sp; fail=0
 ok(){ echo "PASS $1"; }; no(){ echo "FAIL $1"; fail=$((fail+1)); }
-SYNC=${SYNC:-git}
-if [ "$SYNC" = git ] && command -v git >/dev/null; then
-  python3 bin/sunshine-portage setup >/dev/null && timeout 1500 emerge --sync --quiet && ok "emerge --sync (git, depth 1) via generated repos.conf" || no "git sync"
-fi
+python3 bin/sunshine-portage setup >/dev/null && timeout 1500 emerge --sync --quiet && ok "emerge --sync (rsync) via generated repos.conf" || no "rsync sync"
 [ -d /var/db/repos/gentoo/app-text/tree ] || { timeout 1500 emerge-webrsync -q && ok "emerge-webrsync" || no "webrsync"; }
 python3 bin/sunshine-portage setup --binhost && ok "setup --binhost" || no setup
 readlink /etc/portage/make.profile | grep -q systemd && ok "profile is the systemd one" || no profile
