@@ -1,6 +1,6 @@
 #!/bin/bash
 # Gentoo stage3 container: map atoms exist in the real tree, sync works, a small emerge works through the interpreter.
-# Heavy: run as   flock /home/tak/shrimp-work/locks/heavy.lock tests/container-gentoo.sh
+# Heavy: run as   flock "$HEAVY_LOCK" tests/container-gentoo.sh
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 docker rm -f priorus-gentoo >/dev/null 2>&1

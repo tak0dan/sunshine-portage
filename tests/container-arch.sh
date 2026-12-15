@@ -1,6 +1,6 @@
 #!/bin/bash
 # Arch container: Portage (the Arch `portage` wheel package contents) next to pacman, the hook leaves both consistent.
-# Heavy: run as   flock /home/tak/shrimp-work/locks/heavy.lock tests/container-arch.sh
+# Heavy: run as   flock "$HEAVY_LOCK" tests/container-arch.sh
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 docker rm -f priorus-arch >/dev/null 2>&1
