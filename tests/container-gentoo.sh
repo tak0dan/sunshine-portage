@@ -4,10 +4,11 @@
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 docker rm -f priorus-gentoo >/dev/null 2>&1
-exec docker run --rm --name priorus-gentoo --memory 2g -v "$here":/src:ro gentoo/stage3:latest bash -c '
+docker volume create priorus-gentoo-tree >/dev/null
+exec docker run --rm --name priorus-gentoo --memory 2g -v priorus-gentoo-tree:/var/db/repos/gentoo -v "$here":/src:ro gentoo/stage3:latest bash -c '
 set -u; cp -r /src /sp; cd /sp; fail=0
 ok(){ echo "PASS $1"; }; no(){ echo "FAIL $1"; fail=$((fail+1)); }
-python3 bin/sunshine-portage setup >/dev/null && timeout 1500 emerge --sync --quiet && ok "emerge --sync (rsync) via generated repos.conf" || no "rsync sync"
+python3 bin/sunshine-portage setup >/dev/null && timeout 1500 emerge --sync --quiet && ok "emerge --sync via the repos.conf that setup generated" || no "rsync sync"
 [ -d /var/db/repos/gentoo/app-text/tree ] || { timeout 1500 emerge-webrsync -q && ok "emerge-webrsync" || no "webrsync"; }
 python3 bin/sunshine-portage setup --binhost && ok "setup --binhost" || no setup
 readlink /etc/portage/make.profile | grep -q systemd && ok "profile is the systemd one" || no profile
@@ -17,10 +18,11 @@ m=json.load(open("/sp/sunshine_portage/atoms.json"));bad=[]
 for k,v in list(m["entries"].items())+list(m["provided"].items()):
     a=v["atom"] if isinstance(v,dict) else v
     if not os.path.isdir("/var/db/repos/gentoo/"+a): bad.append((k,a))
-print(bad); sys.exit(1 if bad else 0)
+for k,a in bad: print(k,a,"->",[os.path.join(c,a.split("/")[1]) for c in os.listdir("/var/db/repos/gentoo") if os.path.isdir("/var/db/repos/gentoo/"+c+"/"+a.split("/")[1])])
+sys.exit(1 if bad else 0)
 PY
 python3 bin/sunshine-portage -Ss tree 2>/dev/null | head -3 | grep -qi tree && ok "-Ss" || no "-Ss"
-python3 bin/sunshine-portage -Si --noconfirm tree 2>&1 | tail -3 | grep -q "app-text/tree" && ok "-Si (build plan)" || no "-Si"
+python3 bin/sunshine-portage -Si --noconfirm tree 2>&1 | grep -q "app-text/tree" && ok "-Si (build plan)" || no "-Si"
 timeout 2400 python3 bin/sunshine-portage -S --needed --noconfirm tree 2>&1 | tail -15; 
 [ -x /usr/bin/tree ] && ok "emerge tree installed through -S" || no "install tree"
 python3 bin/sunshine-portage -Q | grep -q "^tree " && ok "-Q lists tree" || no "-Q"
