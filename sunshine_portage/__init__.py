@@ -1,0 +1,472 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Pacman-style commands translated into Portage operations, plus the pacman/Portage ownership map.
+
+Library use (Midra and Priorus share this):
+    from sunshine_portage import translate, Plan, Env
+    plan = translate(["-Syu"], Env())          # pure: nothing is run
+    plan.commands   # list of argv lists;  plan.notes  # explanations for the user;  plan.error  # message or None
+    from sunshine_portage import run_plan; run_plan(plan)
+Nothing is guessed silently: every name or flag whose meaning differs in Portage produces a note, and an unknown name is an error."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ATOM_RE = re.compile(r"^[a-z0-9][a-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*$")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+_.@-]*$")
+GENTOO_VER = re.compile(r"^\d+(\.\d+)*[a-z]?(_(alpha|beta|pre|rc|p)\d*)*$")
+
+
+def default_map_path() -> str:
+    for p in (os.environ.get("SUNSHINE_PORTAGE_MAP"), os.path.join(HERE, "atoms.json"), "/usr/share/sunshine-portage/atoms.json"):
+        if p and os.path.exists(p):
+            return p
+    raise FileNotFoundError("atoms.json")
+
+
+def load_map(path: str | None = None) -> dict:
+    with open(path or default_map_path()) as f:
+        return json.load(f)
+
+
+def validate_map(m: dict) -> list[str]:
+    """Return a list of problems (empty = valid)."""
+    bad: list[str] = []
+    if m.get("version") != 1:
+        bad.append("version must be 1")
+    entries, provided = m.get("entries", {}), m.get("provided", {})
+    if not isinstance(entries, dict) or not entries:
+        bad.append("entries missing")
+        entries = {}
+    for name, e in entries.items():
+        if not NAME_RE.match(name):
+            bad.append(f"bad arch name {name!r}")
+        atom = e.get("atom", "") if isinstance(e, dict) else ""
+        if not ATOM_RE.match(atom):
+            bad.append(f"{name}: bad atom {atom!r}")
+        for k in e:
+            if k not in ("atom", "use", "note", "slot"):
+                bad.append(f"{name}: unknown field {k}")
+        if not all(re.fullmatch(r"-?[a-z0-9][a-z0-9+_@-]*", u) for u in e.get("use", [])):
+            bad.append(f"{name}: bad use flag")
+    for name, atom in provided.items():
+        if not NAME_RE.match(name) or not ATOM_RE.match(atom):
+            bad.append(f"provided {name}: {atom!r}")
+        if name in entries:
+            bad.append(f"{name} is both installable and provided by the Arch base")
+    return bad
+
+
+@dataclass
+class Env:
+    root: str = ""                       # alternate root for the readers (tests); "" = the real system
+    map_path: str | None = None
+    tree: str = "/var/db/repos/gentoo"
+    which: callable = shutil.which
+
+    def p(self, path: str) -> str:
+        return os.path.join(self.root, path.lstrip("/")) if self.root else path
+
+
+@dataclass
+class Plan:
+    commands: list = field(default_factory=list)   # argv lists, run in order, stop at first failure
+    notes: list = field(default_factory=list)
+    error: str | None = None
+    output: str | None = None                       # for read-only operations answered from the Portage database directly
+    status: int = 0
+
+
+def vdb(env: Env):
+    base = env.p("/var/db/pkg")
+    if not os.path.isdir(base):
+        return
+    for cat in sorted(os.listdir(base)):
+        for pv in sorted(os.listdir(os.path.join(base, cat))) if os.path.isdir(os.path.join(base, cat)) else []:
+            yield cat, pv, os.path.join(base, cat, pv)
+
+
+def _split_pv(pv: str) -> tuple[str, str]:
+    m = re.match(r"^(.*?)-(\d.*)$", pv)
+    return (m.group(1), m.group(2)) if m else (pv, "")
+
+
+def pacman_owned_names(env: Env) -> set[str]:
+    d = env.p("/var/lib/pacman/local")
+    return {re.sub(r"-[^-]+-[^-]+$", "", n) for n in os.listdir(d)} if os.path.isdir(d) else set()
+
+
+def resolve(name: str, m: dict, env: Env) -> tuple[str | None, list[str], str | None]:
+    """(atom, notes, error). Order: explicit category/name, the map, a unique same-named package in the Gentoo tree."""
+    notes: list[str] = []
+    if "/" in name:
+        if not re.match(r"^[<>=~!]*" + ATOM_RE.pattern[1:].rstrip("$") + r"[-0-9A-Za-z._*:]*$", name):
+            return None, notes, f"{name}: not a valid Portage atom"
+        return name, notes, None
+    if not NAME_RE.match(name):
+        return None, notes, f"{name}: not a valid package name"
+    if name in m.get("provided", {}):
+        return None, notes, (f"{name} belongs to the Arch base and is managed by pacman (Portage sees it as {m['provided'][name]}). "
+                             f"Use: pacman -S {name}")
+    e = m["entries"].get(name)
+    if e:
+        atom = e["atom"] + (":" + e["slot"] if e.get("slot") else "")
+        notes.append(f"{name} is {atom} in Gentoo" + (f" ({e['note']})" if e.get("note") else ""))
+        if e.get("use"):
+            notes.append(f"{e['atom']} is built with USE flags: {' '.join(e['use'])} (Portage builds from source; flags decide features)")
+        return atom, notes, None
+    hits = sorted(glob_tree(name, env))
+    if len(hits) == 1:
+        notes.append(f"{name} is not in the Arch-to-Gentoo map; the only match in the Gentoo tree is {hits[0]}")
+        return hits[0], notes, None
+    if len(hits) > 1:
+        return None, notes, f"{name} is ambiguous in Gentoo: {', '.join(hits)}. Name the category, e.g. {hits[0]}"
+    return None, notes, f"{name}: no such package in the map or the Gentoo tree. Try: {os.path.basename(sys.argv[0])} -Ss {name}"
+
+
+def glob_tree(name: str, env: Env):
+    t = env.p(env.tree)
+    if os.path.isdir(t):
+        for cat in os.listdir(t):
+            if "-" in cat or cat in ("virtual",):
+                if os.path.isdir(os.path.join(t, cat, name)):
+                    yield f"{cat}/{name}"
+
+
+# ---------------------------------------------------------------- pacman argument parsing
+SHORT_OPS = "SRQFDTUV"
+LONG = {"sync": "S", "remove": "R", "query": "Q", "needed": "needed", "noconfirm": "noconfirm", "refresh": "y", "sysupgrade": "u",
+        "search": "s", "info": "i", "list": "l", "owns": "o", "explicit": "e", "upgrades": "u", "quiet": "q", "recursive": "s",
+        "nosave": "n", "clean": "c", "dry-run": "dry", "color": None}
+
+
+def parse(argv: list[str]):
+    op, flags, targets = None, {}, []
+    for a in argv:
+        if a.startswith("--"):
+            k, _, v = a[2:].partition("=")
+            if k not in LONG:
+                return None, flags, targets, f"unsupported option {a}"
+            f = LONG[k]
+            if f in tuple("SRQ"):
+                op = f
+            elif f:
+                flags[f] = flags.get(f, 0) + 1
+        elif a.startswith("-") and len(a) > 1:
+            for ch in a[1:]:
+                if ch in "SRQ":
+                    op = ch
+                elif ch in "yuslioeqcn":
+                    flags[ch] = flags.get(ch, 0) + 1
+                else:
+                    return None, flags, targets, f"unsupported option -{ch}"
+        else:
+            targets.append(a)
+    return op, flags, targets, None
+
+
+def translate(argv: list[str], env: Env | None = None) -> Plan:
+    env = env or Env()
+    plan = Plan()
+    op, fl, targets, err = parse(argv)
+    if err or op is None:
+        plan.error, plan.status = err or "no operation: use -S, -R or -Q (see --help)", 2
+        return plan
+    m = load_map(env.map_path)
+    bad = validate_map(m)
+    if bad:
+        plan.error, plan.status = "package map invalid: " + bad[0], 2
+        return plan
+    ask = [] if fl.get("noconfirm") else ["--ask"]
+    n = plan.notes.append
+    if op == "S":
+        return _sync_op(plan, fl, targets, m, env, ask)
+    if op == "R":
+        if not targets:
+            plan.error, plan.status = "no targets given", 2
+            return plan
+        atoms = []
+        for t in targets:
+            a, notes, e = resolve(t, m, env)
+            plan.notes += notes
+            if e:
+                plan.error, plan.status = e, 1
+                return plan
+            atoms.append(a)
+        n("Portage removes with --depclean: it removes the package only if nothing else in the world set needs it, and it also drops "
+          "dependencies nothing needs any more (pacman -Rs behaviour is the default, there is no plain -R)")
+        plan.commands.append(["emerge", *ask, "--depclean", *atoms])
+        return plan
+    return _query_op(plan, fl, targets, m, env)
+
+
+def _sync_op(plan, fl, targets, m, env, ask):
+    n = plan.notes.append
+    if fl.get("y") and not targets and not fl.get("u"):
+        n("-Sy only refreshes the Gentoo tree (emerge --sync); it installs nothing")
+        plan.commands.append(["emerge", "--sync", "--quiet"])
+        return plan
+    if fl.get("s"):
+        if not targets:
+            plan.error, plan.status = "-Ss needs a search term", 2
+            return plan
+        if env.which("eix"):
+            plan.commands.append(["eix", "-c", *targets])
+        else:
+            plan.commands.append(["emerge", "--search", *targets])
+        n("searching Gentoo package names and descriptions (Gentoo names differ from Arch names; categories are shown as category/name)")
+        return plan
+    if fl.get("i"):
+        for t in targets:
+            a, notes, e = resolve(t, m, env)
+            plan.notes += notes
+            if e:
+                plan.error, plan.status = e, 1
+                return plan
+            plan.commands.append(["emerge", "--pretend", "--verbose", "--oneshot", a])
+        n("-Si shows the build plan, the version and the USE flags Portage would use")
+        return plan
+    if fl.get("c"):
+        plan.commands.append(["eclean-dist", "--deep"] if env.which("eclean-dist") else ["emaint", "--fix", "binhost"])
+        n("-Sc maps to cleaning the distfiles Portage downloaded")
+        return plan
+    if fl.get("y"):
+        plan.commands.append(["emerge", "--sync", "--quiet"])
+    if fl.get("u"):
+        if targets:
+            plan.error, plan.status = "-Su takes no package names; use -S NAME to install or -Syu to upgrade everything", 2
+            return plan
+        plan.commands.append(["emerge", *ask, "--update", "--deep", "--newuse", "--with-bdeps=y", "@world"])
+        n("-Su upgrades the world set (what you installed plus dependencies) and rebuilds packages whose USE flags changed")
+        return plan
+    if not targets:
+        plan.error, plan.status = "no targets given", 2
+        return plan
+    atoms = []
+    for t in targets:
+        a, notes, e = resolve(t, m, env)
+        plan.notes += notes
+        if e:
+            plan.error, plan.status = e, 1
+            return plan
+        atoms.append(a)
+    flags = list(ask)
+    if fl.get("needed"):
+        flags.append("--noreplace")
+        n("--needed maps to --noreplace: packages already installed are skipped")
+    else:
+        n("without --needed Portage would reinstall an installed package; "
+          "pacman -S reinstalls too, but a Gentoo reinstall rebuilds from source")
+    plan.commands.append(["emerge", *flags, "--verbose", *atoms])
+    n("Portage builds from source unless a binary package from the binary host is available (see: sunshine-portage setup --binhost)")
+    return plan
+
+
+def _query_op(plan, fl, targets, m, env):
+    n = plan.notes.append
+    pkgs = [(c, pv, d) for c, pv, d in vdb(env)]
+    if fl.get("u"):
+        plan.commands.append(["emerge", "--pretend", "--update", "--deep", "--newuse", "@world"])
+        return plan
+    if fl.get("o"):
+        if not targets:
+            plan.error, plan.status = "-Qo needs a file path", 2
+            return plan
+        lines = []
+        for t in targets:
+            path = os.path.realpath(t) if os.path.exists(t) else t
+            owner = owner_of(path, pkgs)
+            lines.append(f"{path} is owned by {owner}" if owner else f"error: no package owns {path} (in Portage; try pacman -Qo)")
+            if not owner:
+                plan.status = 1
+        plan.output = "\n".join(lines)
+        return plan
+    if fl.get("l"):
+        out, found = [], False
+        for t in targets:
+            a, notes, e = resolve(t, m, env)
+            if e:
+                plan.error, plan.status = e, 1
+                return plan
+            for c, pv, d in pkgs:
+                if matches(a, c, pv):
+                    found = True
+                    name = _split_pv(pv)[0]
+                    out += [f"{name} {p}" for p in contents(d)]
+        if targets and not found:
+            plan.error, plan.status = f"package {targets[0]} is not installed by Portage", 1
+        plan.output = "\n".join(out)
+        return plan
+    if fl.get("i"):
+        out = []
+        for t in targets:
+            a, notes, e = resolve(t, m, env)
+            if e:
+                plan.error, plan.status = e, 1
+                return plan
+            hit = [(c, pv, d) for c, pv, d in pkgs if matches(a, c, pv)]
+            if not hit:
+                plan.error, plan.status = f"package {t} is not installed by Portage", 1
+                return plan
+            for c, pv, d in hit:
+                out.append(_info(c, pv, d))
+        plan.output = "\n\n".join(out)
+        return plan
+    sel = pkgs
+    if fl.get("e"):
+        world = env.p("/var/lib/portage/world")
+        w = set(open(world).read().split()) if os.path.exists(world) else set()
+        sel = [x for x in pkgs if f"{x[0]}/{_split_pv(x[1])[0]}" in w]
+    if targets:
+        sel = [x for x in sel if any(matches(resolve(t, m, env)[0] or t, x[0], x[1]) or t in x[1] for t in targets)]
+        if not sel:
+            plan.status = 1
+    plan.output = "\n".join(f"{_split_pv(pv)[0]} {_split_pv(pv)[1]}" if not fl.get("q") else _split_pv(pv)[0] for c, pv, d in sel)
+    if fl.get("s") and not targets:
+        plan.error, plan.status = "-Qs needs a search term", 2
+    n("-Q only lists what Portage installed; Arch base packages are in pacman -Q")
+    return plan
+
+
+def matches(atom: str | None, cat: str, pv: str) -> bool:
+    if not atom:
+        return False
+    a = re.sub(r"^[<>=~!]*", "", atom).split(":")[0]
+    return a == f"{cat}/{_split_pv(pv)[0]}" or a == f"{cat}/{pv}"
+
+
+def contents(d: str) -> list[str]:
+    p = os.path.join(d, "CONTENTS")
+    out = []
+    if os.path.exists(p):
+        for line in open(p):
+            parts = line.rstrip("\n").split(" ")
+            if parts[0] == "obj" or parts[0] == "dir":
+                out.append(" ".join(parts[1:-2]) if parts[0] == "obj" else " ".join(parts[1:]))
+            elif parts[0] == "sym":
+                out.append(parts[1] if "->" not in parts else " ".join(parts[1:parts.index("->")]))
+    return out
+
+
+def owner_of(path: str, pkgs) -> str | None:
+    for c, pv, d in pkgs:
+        if path in contents(d):
+            return f"{c}/{pv}"
+    return None
+
+
+def _info(c: str, pv: str, d: str) -> str:
+    def rd(n):
+        try:
+            return open(os.path.join(d, n)).read().strip()
+        except OSError:
+            return ""
+    name, ver = _split_pv(pv)
+    return "\n".join(f"{k:<14}: {v}" for k, v in (("Name", name), ("Category", c), ("Version", ver), ("Slot", rd("SLOT")),
+                                                  ("Repository", rd("repository")), ("Description", rd("DESCRIPTION")),
+                                                  ("URL", rd("HOMEPAGE")), ("License", rd("LICENSE")), ("USE", rd("USE"))))
+
+
+# ---------------------------------------------------------------- ownership map (pacman <-> Portage)
+def gentoo_version(pv: str) -> str | None:
+    v = re.sub(r"^\d+:", "", pv)
+    v = re.sub(r"-\d+(\.\d+)?$", "", v)
+    if GENTOO_VER.match(v):
+        return v
+    m = re.match(r"^\d+(\.\d+)*", v)
+    return m.group(0) if m else None
+
+
+def pacman_files(env: Env) -> set[str]:
+    out: set[str] = set()
+    d = env.p("/var/lib/pacman/local")
+    if not os.path.isdir(d):
+        return out
+    for pkg in os.listdir(d):
+        f = os.path.join(d, pkg, "files")
+        if os.path.exists(f):
+            sect = False
+            for line in open(f, errors="replace"):
+                line = line.rstrip("\n")
+                if line == "%FILES%":
+                    sect = True
+                elif line.startswith("%"):
+                    sect = False
+                elif sect and line and not line.endswith("/"):
+                    out.add("/" + line)
+    return out
+
+
+def portage_files(env: Env) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for c, pv, d in vdb(env):
+        p = os.path.join(d, "CONTENTS")
+        if os.path.exists(p):
+            for line in open(p, errors="replace"):
+                parts = line.rstrip("\n").split(" ")
+                if parts[0] == "obj":
+                    out["/" + " ".join(parts[1:-2]).lstrip("/")] = f"{c}/{pv}"
+                elif parts[0] == "sym":
+                    out["/" + (" ".join(parts[1:parts.index("->")]) if "->" in parts else parts[1]).lstrip("/")] = f"{c}/{pv}"
+    return out
+
+
+def generate(env: Env, m: dict | None = None) -> dict:
+    """Write package.provided (what pacman supplies, so Portage never rebuilds it) and the sorted list of pacman-owned files used by the
+    Portage preinst guard. Returns the ownership summary, including any file owned twice (must be empty)."""
+    m = m or load_map(env.map_path)
+    pv_by = {}
+    d = env.p("/var/lib/pacman/local")
+    if os.path.isdir(d):
+        for n in os.listdir(d):
+            name, ver = re.match(r"^(.*)-([^-]+-[^-]+)$", n).groups() if re.match(r"^(.*)-([^-]+-[^-]+)$", n) else (n, "")
+            pv_by[name] = ver
+    prov, skipped = [], []
+    for arch, atom in sorted(m["provided"].items()):
+        if arch in pv_by:
+            v = gentoo_version(pv_by[arch])
+            (prov if v else skipped).append(f"{atom}-{v}" if v else arch)
+    pf = sorted(pacman_files(env))
+    state = env.p("/var/lib/sunshine-portage")
+    os.makedirs(state, exist_ok=True)
+    os.makedirs(env.p("/etc/portage/profile"), exist_ok=True)
+    with open(env.p("/etc/portage/profile/package.provided"), "w") as f:
+        f.write("# generated by sunshine-portage map; do not edit. These are owned by pacman.\n" + "".join(x + "\n" for x in prov))
+    with open(os.path.join(state, "pacman-files"), "w") as f:
+        f.write("".join(x + "\n" for x in pf))
+    both = sorted(set(pf) & set(portage_files(env)))
+    summary = {"provided": prov, "unversioned_skipped": skipped, "pacman_files": len(pf),
+               "portage_files": len(portage_files(env)), "owned_twice": both}
+    with open(os.path.join(state, "ownership.json"), "w") as f:
+        json.dump(summary, f, indent=1)
+    return summary
+
+
+def run_plan(plan: Plan, stream=sys.stdout, err=sys.stderr, dry: bool = False) -> int:
+    tty = err.isatty()
+    for note in plan.notes:
+        print(("\033[2m:: " + note + "\033[0m") if tty else "note: " + note, file=err)
+    if plan.error:
+        print(f"error: {plan.error}", file=err)
+        return plan.status or 1
+    if plan.output is not None:
+        if plan.output:
+            print(plan.output, file=stream)
+        return plan.status
+    for c in plan.commands:
+        if dry:
+            print(" ".join(c), file=stream)
+            continue
+        if not shutil.which(c[0]):
+            print(f"error: {c[0]} is not installed (is Portage set up? run: sunshine-portage setup)", file=err)
+            return 127
+        r = subprocess.run(c)
+        if r.returncode:
+            return r.returncode
+    return 0

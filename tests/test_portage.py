@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import io, json, os, subprocess, sys, tempfile, unittest
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+import sunshine_portage as sp
+from sunshine_portage import Env, translate, setup
+
+
+def mkroot():
+    r = tempfile.mkdtemp()
+    def w(path, text):
+        p = os.path.join(r, path.lstrip("/")); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(text)
+    w("/var/db/pkg/app-text/tree-2.1.1/CONTENTS", "dir usr\nobj /usr/bin/tree abc 1\nsym /usr/bin/t -> tree 1\n")
+    w("/var/db/pkg/app-text/tree-2.1.1/SLOT", "0\n"); w("/var/db/pkg/app-text/tree-2.1.1/DESCRIPTION", "list dirs\n")
+    w("/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "obj /usr/bin/curl abc 1\n")
+    w("/var/lib/portage/world", "app-text/tree\n")
+    w("/var/lib/pacman/local/glibc-2.40-1/files", "%FILES%\nusr/\nusr/lib/libc.so.6\n\n%BACKUP%\n")
+    w("/var/lib/pacman/local/bash-1:5.2.0-2/files", "%FILES%\nusr/bin/bash\n")
+    w("/var/lib/pacman/local/weird-pkg-1.0.r5-1/files", "%FILES%\nusr/bin/weird\n")
+    w("/var/db/repos/gentoo/app-misc/solo/x", ""); w("/var/db/repos/gentoo/app-misc/dup/x", ""); w("/var/db/repos/gentoo/dev-misc/dup/x", "")
+    return r
+
+
+class Map(unittest.TestCase):
+    def test_shipped_map_valid(self):
+        self.assertEqual(sp.validate_map(sp.load_map()), [])
+
+    def test_validator_catches_problems(self):
+        base = {"version": 1, "entries": {"a": {"atom": "x/y"}}, "provided": {}}
+        self.assertEqual(sp.validate_map(base), [])
+        for mut in (lambda m: m["entries"].update(b={"atom": "nocat"}), lambda m: m["entries"]["a"].update(zz=1),
+                    lambda m: m["provided"].update(a="x/y"), lambda m: m["entries"]["a"].update(use=["Bad Flag"]),
+                    lambda m: m.update(version=2), lambda m: m["entries"].update({"-bad": {"atom": "x/y"}})):
+            m = json.loads(json.dumps(base)); mut(m)
+            self.assertTrue(sp.validate_map(m), m)
+
+
+class Translate(unittest.TestCase):
+    def setUp(self):
+        self.r = mkroot(); self.env = Env(root=self.r, which=lambda n: None)
+
+    def t(self, *a): return translate(list(a), self.env)
+
+    def test_install_needed_noconfirm(self):
+        p = self.t("-S", "--needed", "--noconfirm", "tree", "vim")
+        self.assertEqual(p.commands, [["emerge", "--noreplace", "--verbose", "app-text/tree", "app-editors/vim"]])
+        self.assertTrue(any("--needed" in n for n in p.notes))
+
+    def test_interactive_asks(self):
+        self.assertIn("--ask", self.t("-S", "tree").commands[0])
+
+    def test_syu_and_sy_and_su(self):
+        self.assertEqual([c[:2] for c in self.t("-Syu", "--noconfirm").commands], [["emerge", "--sync"], ["emerge", "--update"]])
+        self.assertEqual(self.t("-Sy").commands, [["emerge", "--sync", "--quiet"]])
+        self.assertEqual(self.t("-Su").commands[0][-1], "@world")
+        self.assertTrue(self.t("-Su", "tree").error)
+
+    def test_search_and_eix(self):
+        self.assertEqual(self.t("-Ss", "foo").commands, [["emerge", "--search", "foo"]])
+        env = Env(root=self.r, which=lambda n: "/x" if n == "eix" else None)
+        self.assertEqual(translate(["-Ss", "foo"], env).commands, [["eix", "-c", "foo"]])
+
+    def test_remove_is_depclean_and_explained(self):
+        p = self.t("-Rs", "--noconfirm", "tree")
+        self.assertEqual(p.commands, [["emerge", "--depclean", "app-text/tree"]])
+        self.assertTrue(any("depclean" in n for n in p.notes))
+
+    def test_base_packages_refused_not_guessed(self):
+        for op in ("-S", "-R"):
+            p = self.t(op, "glibc")
+            self.assertIn("pacman", p.error); self.assertEqual(p.commands, [])
+
+    def test_unknown_unique_ambiguous(self):
+        self.assertEqual(self.t("-S", "solo").commands[0][-1], "app-misc/solo")
+        self.assertTrue(any("not in the Arch-to-Gentoo map" in n for n in self.t("-S", "solo").notes))
+        self.assertIn("ambiguous", self.t("-S", "dup").error)
+        self.assertIn("no such package", self.t("-S", "nosuch").error)
+
+    def test_explicit_atoms_and_injection(self):
+        self.assertEqual(self.t("-S", "dev-lang/go").commands[0][-1], "dev-lang/go")
+        for bad in ("a/b;rm", "--oneshot", "$(x)", "../../etc"):
+            self.assertTrue(self.t("-S", bad).error or self.t("-S", bad).status, bad)
+
+    def test_unsupported_and_empty(self):
+        self.assertEqual(self.t().status, 2)
+        self.assertTrue(self.t("-Sx").error)
+        self.assertTrue(self.t("--bogus").error)
+        self.assertEqual(self.t("-S").status, 2)
+
+    def test_notes_mention_use_flags_and_name_difference(self):
+        n = " ".join(self.t("-S", "qemu-full").notes)
+        self.assertIn("USE flags", n); self.assertIn("app-emulation/qemu", n)
+
+
+class Queries(unittest.TestCase):
+    def setUp(self):
+        self.r = mkroot(); self.env = Env(root=self.r, which=lambda n: None)
+
+    def t(self, *a): return translate(list(a), self.env)
+
+    def test_list_info_files_owner(self):
+        self.assertEqual(self.t("-Q").output, "tree 2.1.1\ncurl 8.5.0-r1")
+        self.assertEqual(self.t("-Qq").output, "tree\ncurl")
+        self.assertEqual(self.t("-Qe").output, "tree 2.1.1")
+        self.assertIn("Slot", self.t("-Qi", "tree").output)
+        self.assertEqual(self.t("-Ql", "tree").output.split("\n")[:2], ["tree usr", "tree /usr/bin/tree"])
+        self.assertIn("owned by app-text/tree-2.1.1", self.t("-Qo", "/usr/bin/tree").output)
+        p = self.t("-Qo", "/usr/bin/bash"); self.assertEqual(p.status, 1); self.assertIn("no package owns", p.output)
+        self.assertEqual(self.t("-Qi", "vim").status, 1)
+
+    def test_plain_output_when_piped(self):
+        out = io.StringIO(); err = io.StringIO()
+        sp.run_plan(self.t("-Q"), out, err)
+        self.assertNotIn("\033", out.getvalue() + err.getvalue())
+        err2 = io.StringIO(); sp.run_plan(self.t("-S", "tree"), out, err2, dry=True)
+        self.assertTrue(err2.getvalue().startswith("note:")); self.assertIn("emerge", out.getvalue())
+
+
+class Ownership(unittest.TestCase):
+    def setUp(self):
+        self.r = mkroot(); self.env = Env(root=self.r)
+
+    def test_generate_provided_and_files(self):
+        s = sp.generate(self.env)
+        self.assertIn("sys-libs/glibc-2.40", s["provided"])
+        self.assertIn("app-shells/bash-5.2.0", s["provided"])        # epoch and pkgrel stripped
+        self.assertEqual(s["owned_twice"], [])
+        lst = open(self.r + "/var/lib/sunshine-portage/pacman-files").read().split("\n")
+        self.assertIn("/usr/bin/bash", lst); self.assertEqual(lst[:-1], sorted(lst[:-1])); self.assertNotIn("/usr/", lst)
+        self.assertIn("sys-libs/glibc-2.40", open(self.r + "/etc/portage/profile/package.provided").read())
+
+    def test_detects_double_ownership(self):
+        open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a").write("obj /usr/bin/bash abc 1\n")
+        self.assertEqual(sp.generate(self.env)["owned_twice"], ["/usr/bin/bash"])
+
+    def test_gentoo_version(self):
+        for a, b in (("1:2.3.4-5", "2.3.4"), ("1.0.r5-1", "1.0"), ("2.0rc1-1", "2.0"), ("3.12.1-1.1", "3.12.1"), ("1.2_p3-1", "1.2_p3")):
+            self.assertEqual(sp.gentoo_version(a), b, a)
+
+    def test_guard_script_blocks_collision(self):
+        r = mkroot(); d = tempfile.mkdtemp()
+        os.makedirs(d + "/usr/bin"); open(d + "/usr/bin/bash", "w").close()
+        lst = r + "/pl"; open(lst, "w").write("/usr/bin/bash\n")
+        script = open(os.path.join(HERE, "../data/bashrc.sunshine")).read().replace("/var/lib/sunshine-portage/pacman-files", lst)
+        pre = "die(){ echo DIE; exit 9; }; eerror(){ :; }; CATEGORY=a PF=b; EBUILD_PHASE=preinst; D=%s;\n"
+        run = lambda D: subprocess.run(["bash", "-c", pre % D + script], capture_output=True, text=True)
+        self.assertEqual(run(d).returncode, 9)
+        os.remove(d + "/usr/bin/bash"); open(d + "/usr/bin/other", "w").close()
+        self.assertEqual(run(d).returncode, 0)
+
+    def test_setup_idempotent(self):
+        env = Env(root=self.r); os.makedirs(self.r + "/var/db/repos/gentoo/profiles/default/linux/amd64/23.0/systemd")
+        for _ in range(2): self.assertEqual(setup.main(["--binhost"], env), 0)
+        mk = open(self.r + "/etc/portage/make.conf").read()
+        self.assertEqual(mk.count("source /etc/portage/sunshine.conf"), 1)
+        self.assertIn("getbinpkg", open(self.r + "/etc/portage/sunshine.conf").read())
+        self.assertTrue(os.readlink(self.r + "/etc/portage/make.profile").endswith("23.0/systemd"))
+        self.assertIn("binpackages/23.0/", open(self.r + "/etc/portage/binrepos.conf/gentoobinhost.conf").read())
+
+
+if __name__ == "__main__":
+    unittest.main()

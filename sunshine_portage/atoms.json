@@ -1,0 +1,483 @@
+{
+ "version": 1,
+ "_doc": "entries: Arch name -> Gentoo atom (what `sunshine-portage -S NAME` installs). provided: Arch packages owned by pacman, shown to Portage as already installed (package.provided) and refused by -S/-R.",
+ "entries": {
+  "alacritty": {
+   "atom": "x11-terms/alacritty"
+  },
+  "apache": {
+   "atom": "www-servers/apache",
+   "note": "called www-servers/apache"
+  },
+  "ark": {
+   "atom": "kde-apps/ark"
+  },
+  "atool": {
+   "atom": "app-arch/atool"
+  },
+  "audacity": {
+   "atom": "media-sound/audacity"
+  },
+  "bash-completion": {
+   "atom": "app-shells/bash-completion"
+  },
+  "bat": {
+   "atom": "sys-apps/bat"
+  },
+  "bc": {
+   "atom": "sys-devel/bc"
+  },
+  "blender": {
+   "atom": "media-gfx/blender"
+  },
+  "btop": {
+   "atom": "sys-process/btop"
+  },
+  "bubblewrap": {
+   "atom": "sys-apps/bubblewrap"
+  },
+  "bzip2": {
+   "atom": "app-arch/bzip2"
+  },
+  "calc": {
+   "atom": "sci-calculators/calc"
+  },
+  "ccache": {
+   "atom": "dev-util/ccache"
+  },
+  "chromium": {
+   "atom": "www-client/chromium"
+  },
+  "clang": {
+   "atom": "llvm-core/clang"
+  },
+  "cmake": {
+   "atom": "dev-build/cmake"
+  },
+  "curl": {
+   "atom": "net-misc/curl"
+  },
+  "distcc": {
+   "atom": "sys-devel/distcc"
+  },
+  "docker": {
+   "atom": "app-containers/docker"
+  },
+  "dolphin": {
+   "atom": "kde-apps/dolphin"
+  },
+  "dos2unix": {
+   "atom": "app-text/dos2unix"
+  },
+  "duf": {
+   "atom": "sys-fs/duf"
+  },
+  "emacs": {
+   "atom": "app-editors/emacs"
+  },
+  "eza": {
+   "atom": "sys-apps/eza"
+  },
+  "fastfetch": {
+   "atom": "app-misc/fastfetch"
+  },
+  "fd": {
+   "atom": "sys-apps/fd"
+  },
+  "ffmpeg": {
+   "atom": "media-video/ffmpeg"
+  },
+  "firefox": {
+   "atom": "www-client/firefox",
+   "use": [
+    "wayland"
+   ]
+  },
+  "fish": {
+   "atom": "app-shells/fish"
+  },
+  "flatpak": {
+   "atom": "sys-apps/flatpak"
+  },
+  "foot": {
+   "atom": "gui-apps/foot"
+  },
+  "fzf": {
+   "atom": "app-shells/fzf"
+  },
+  "gdb": {
+   "atom": "dev-debug/gdb"
+  },
+  "ghostscript": {
+   "atom": "app-text/ghostscript-gpl"
+  },
+  "gimp": {
+   "atom": "media-gfx/gimp"
+  },
+  "git": {
+   "atom": "dev-vcs/git"
+  },
+  "gnupg": {
+   "atom": "app-crypt/gnupg"
+  },
+  "gnuplot": {
+   "atom": "sci-visualization/gnuplot"
+  },
+  "go": {
+   "atom": "dev-lang/go"
+  },
+  "gparted": {
+   "atom": "sys-block/gparted"
+  },
+  "graphviz": {
+   "atom": "media-gfx/graphviz"
+  },
+  "gwenview": {
+   "atom": "kde-apps/gwenview"
+  },
+  "htop": {
+   "atom": "sys-process/htop"
+  },
+  "hunspell": {
+   "atom": "app-text/hunspell"
+  },
+  "imagemagick": {
+   "atom": "media-gfx/imagemagick"
+  },
+  "inkscape": {
+   "atom": "media-gfx/inkscape"
+  },
+  "jq": {
+   "atom": "app-misc/jq"
+  },
+  "kate": {
+   "atom": "kde-apps/kate"
+  },
+  "kcalc": {
+   "atom": "kde-apps/kcalc"
+  },
+  "kdeconnect": {
+   "atom": "kde-misc/kdeconnect"
+  },
+  "kdenlive": {
+   "atom": "kde-apps/kdenlive"
+  },
+  "keepassxc": {
+   "atom": "app-admin/keepassxc"
+  },
+  "kitty": {
+   "atom": "x11-terms/kitty"
+  },
+  "konsole": {
+   "atom": "kde-apps/konsole"
+  },
+  "krita": {
+   "atom": "media-gfx/krita"
+  },
+  "libreoffice-fresh": {
+   "atom": "app-office/libreoffice",
+   "note": "Gentoo has one libreoffice package; -bin variants exist as app-office/libreoffice-bin"
+  },
+  "libreoffice-still": {
+   "atom": "app-office/libreoffice",
+   "note": "same package as libreoffice-fresh"
+  },
+  "llvm": {
+   "atom": "llvm-core/llvm"
+  },
+  "lsof": {
+   "atom": "sys-process/lsof"
+  },
+  "lutris": {
+   "atom": "games-util/lutris"
+  },
+  "lz4": {
+   "atom": "app-arch/lz4"
+  },
+  "man-db": {
+   "atom": "sys-apps/man-db"
+  },
+  "man-pages": {
+   "atom": "sys-apps/man-pages"
+  },
+  "mariadb": {
+   "atom": "dev-db/mariadb"
+  },
+  "mesa-demos": {
+   "atom": "x11-apps/mesa-progs"
+  },
+  "meson": {
+   "atom": "dev-build/meson"
+  },
+  "mpv": {
+   "atom": "media-video/mpv"
+  },
+  "nano": {
+   "atom": "app-editors/nano"
+  },
+  "ncdu": {
+   "atom": "sys-fs/ncdu"
+  },
+  "neofetch": {
+   "atom": "app-misc/neofetch"
+  },
+  "neovim": {
+   "atom": "app-editors/neovim"
+  },
+  "neovim-qt": {
+   "atom": "app-editors/neovim-qt"
+  },
+  "nginx": {
+   "atom": "www-servers/nginx"
+  },
+  "ninja": {
+   "atom": "dev-build/ninja"
+  },
+  "nmap": {
+   "atom": "net-analyzer/nmap"
+  },
+  "nodejs": {
+   "atom": "net-libs/nodejs"
+  },
+  "npm": {
+   "atom": "net-libs/nodejs",
+   "note": "npm ships inside net-libs/nodejs (USE npm)",
+   "use": [
+    "npm"
+   ]
+  },
+  "obs-studio": {
+   "atom": "media-video/obs-studio"
+  },
+  "okular": {
+   "atom": "kde-apps/okular"
+  },
+  "openssh": {
+   "atom": "net-misc/openssh"
+  },
+  "openvpn": {
+   "atom": "net-vpn/openvpn"
+  },
+  "p7zip": {
+   "atom": "app-arch/p7zip"
+  },
+  "pandoc-cli": {
+   "atom": "app-text/pandoc",
+   "note": "pandoc binary is app-text/pandoc-bin or the source build"
+  },
+  "pass": {
+   "atom": "app-admin/pass"
+  },
+  "pciutils": {
+   "atom": "sys-apps/pciutils"
+  },
+  "plasma-desktop": {
+   "atom": "kde-plasma/plasma-desktop"
+  },
+  "plasma-meta": {
+   "atom": "kde-plasma/plasma-meta"
+  },
+  "podman": {
+   "atom": "app-containers/podman"
+  },
+  "poppler": {
+   "atom": "app-text/poppler"
+  },
+  "postgresql": {
+   "atom": "dev-db/postgresql"
+  },
+  "python-pip": {
+   "atom": "dev-python/pip",
+   "note": "Gentoo python packages are per-interpreter (PYTHON_TARGETS)"
+  },
+  "python-setuptools": {
+   "atom": "dev-python/setuptools"
+  },
+  "qemu-desktop": {
+   "atom": "app-emulation/qemu",
+   "note": "qemu features are USE flags on app-emulation/qemu"
+  },
+  "qemu-full": {
+   "atom": "app-emulation/qemu",
+   "note": "qemu features are USE flags on app-emulation/qemu",
+   "use": [
+    "spice",
+    "usbredir"
+   ]
+  },
+  "redis": {
+   "atom": "dev-db/redis"
+  },
+  "ripgrep": {
+   "atom": "sys-apps/ripgrep"
+  },
+  "rsync": {
+   "atom": "net-misc/rsync"
+  },
+  "rust": {
+   "atom": "dev-lang/rust"
+  },
+  "rustup": {
+   "atom": "dev-lang/rust",
+   "note": "Gentoo packages the toolchain itself, there is no rustup"
+  },
+  "screen": {
+   "atom": "app-misc/screen"
+  },
+  "sddm": {
+   "atom": "x11-misc/sddm"
+  },
+  "shellcheck": {
+   "atom": "dev-util/shellcheck"
+  },
+  "smartmontools": {
+   "atom": "sys-apps/smartmontools"
+  },
+  "spectacle": {
+   "atom": "kde-apps/spectacle"
+  },
+  "sqlite": {
+   "atom": "dev-db/sqlite"
+  },
+  "starship": {
+   "atom": "app-shells/starship"
+  },
+  "steam": {
+   "atom": "games-util/steam-launcher",
+   "note": "needs the Steam overlay or the games-util/steam-launcher ebuild with 32-bit USE (multilib)"
+  },
+  "stow": {
+   "atom": "app-admin/stow"
+  },
+  "strace": {
+   "atom": "dev-debug/strace"
+  },
+  "syncthing": {
+   "atom": "net-p2p/syncthing"
+  },
+  "tcpdump": {
+   "atom": "net-analyzer/tcpdump"
+  },
+  "texlive-basic": {
+   "atom": "dev-texlive/texlive-basic"
+  },
+  "thunderbird": {
+   "atom": "mail-client/thunderbird"
+  },
+  "tldr": {
+   "atom": "app-misc/tldr"
+  },
+  "tmux": {
+   "atom": "app-misc/tmux"
+  },
+  "tor": {
+   "atom": "net-vpn/tor"
+  },
+  "transmission-cli": {
+   "atom": "net-p2p/transmission"
+  },
+  "tree": {
+   "atom": "app-text/tree"
+  },
+  "unrar": {
+   "atom": "app-arch/unrar"
+  },
+  "unzip": {
+   "atom": "app-arch/unzip"
+  },
+  "usbutils": {
+   "atom": "sys-apps/usbutils"
+  },
+  "valgrind": {
+   "atom": "dev-debug/valgrind"
+  },
+  "vim": {
+   "atom": "app-editors/vim"
+  },
+  "vlc": {
+   "atom": "media-video/vlc"
+  },
+  "wget": {
+   "atom": "net-misc/wget"
+  },
+  "wine": {
+   "atom": "app-emulation/wine-vanilla",
+   "note": "wine-vanilla; other flavours are wine-staging, wine-proton"
+  },
+  "wireguard-tools": {
+   "atom": "net-vpn/wireguard-tools"
+  },
+  "wireshark-qt": {
+   "atom": "net-analyzer/wireshark",
+   "note": "Qt GUI is USE qt6 on net-analyzer/wireshark",
+   "use": [
+    "qt6"
+   ]
+  },
+  "xterm": {
+   "atom": "x11-terms/xterm"
+  },
+  "xz": {
+   "atom": "app-arch/xz-utils",
+   "note": "called xz-utils in Gentoo"
+  },
+  "zip": {
+   "atom": "app-arch/zip"
+  },
+  "zoxide": {
+   "atom": "app-shells/zoxide"
+  },
+  "zsh": {
+   "atom": "app-shells/zsh"
+  },
+  "zstd": {
+   "atom": "app-arch/zstd"
+  }
+ },
+ "provided": {
+  "bash": "app-shells/bash",
+  "binutils": "sys-devel/binutils",
+  "btrfs-progs": "sys-fs/btrfs-progs",
+  "coreutils": "sys-apps/coreutils",
+  "dbus": "sys-apps/dbus",
+  "e2fsprogs": "sys-fs/e2fsprogs",
+  "expat": "dev-libs/expat",
+  "file": "sys-apps/file",
+  "findutils": "sys-apps/findutils",
+  "gawk": "sys-apps/gawk",
+  "gcc": "sys-devel/gcc",
+  "gcc-libs": "sys-devel/gcc",
+  "glib2": "dev-libs/glib",
+  "glibc": "sys-libs/glibc",
+  "grep": "sys-apps/grep",
+  "grub": "sys-boot/grub",
+  "gzip": "app-arch/gzip",
+  "kmod": "sys-apps/kmod",
+  "libffi": "dev-libs/libffi",
+  "libxcrypt": "sys-libs/libxcrypt",
+  "libxml2": "dev-libs/libxml2",
+  "linux": "sys-kernel/gentoo-kernel",
+  "linux-api-headers": "sys-kernel/linux-headers",
+  "linux-firmware": "sys-kernel/linux-firmware",
+  "make": "dev-build/make",
+  "mesa": "media-libs/mesa",
+  "ncurses": "sys-libs/ncurses",
+  "networkmanager": "net-misc/networkmanager",
+  "openssl": "dev-libs/openssl",
+  "pacman": "sys-apps/pacman",
+  "pam": "sys-libs/pam",
+  "pipewire": "media-video/pipewire",
+  "python": "dev-lang/python",
+  "readline": "sys-libs/readline",
+  "sed": "sys-apps/sed",
+  "shadow": "sys-apps/shadow",
+  "sudo": "app-admin/sudo",
+  "systemd": "sys-apps/systemd",
+  "systemd-libs": "sys-apps/systemd",
+  "tar": "app-arch/tar",
+  "util-linux": "sys-apps/util-linux",
+  "wayland": "dev-libs/wayland",
+  "xorg-server": "x11-base/xorg-server",
+  "zlib": "sys-libs/zlib"
+ }
+}

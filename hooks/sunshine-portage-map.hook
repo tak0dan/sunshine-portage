@@ -1,0 +1,11 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Refreshing the pacman/Portage ownership map...
+When = PostTransaction
+Exec = /bin/sh -c '/usr/bin/sunshine-portage map >/dev/null'
