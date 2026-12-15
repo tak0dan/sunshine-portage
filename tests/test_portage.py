@@ -160,3 +160,12 @@ class Ownership(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SyncChoice(unittest.TestCase):
+    def test_webrsync_when_rsync_blocked(self):
+        r = mkroot(); env = Env(root=r)
+        setup.main(["--webrsync"], env)
+        self.assertIn("sync-type = webrsync", open(r + "/etc/portage/repos.conf/gentoo.conf").read())
+        setup.main([], env)
+        self.assertIn("sync-type = rsync", open(r + "/etc/portage/repos.conf/gentoo.conf").read())

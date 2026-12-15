@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import socket
 import subprocess
 
 from . import Env, generate
@@ -21,6 +22,15 @@ def cpu_level(cpuinfo: str = "/proc/cpuinfo") -> str:
     except (OSError, AttributeError):
         return "x86-64"
     return "x86-64-v3" if V3_FLAGS <= flags or (V3_FLAGS - {"abm"}) <= flags and "lzcnt" in flags else "x86-64"
+
+
+def rsync_reachable(host: str = "rsync.gentoo.org", port: int = 873, timeout: float = 6.0) -> bool:
+    """Many networks block rsync's port; then the tree comes over https (emerge-webrsync) instead."""
+    try:
+        socket.create_connection((host, port), timeout).close()
+        return True
+    except OSError:
+        return False
 
 
 def _write(path: str, text: str) -> None:
@@ -61,7 +71,8 @@ def main(args: list[str], env: Env) -> int:
             except (OSError, subprocess.CalledProcessError) as e:
                 print(f"warning: could not create {kind} portage: {e}")
     _write(env.p("/etc/portage/repos.conf/gentoo.conf"),
-           f"[gentoo]\nlocation = {env.tree}\nsync-type = rsync\nsync-uri = {RSYNC_URI}\nauto-sync = yes\n"
+           (f"[gentoo]\nlocation = {env.tree}\nsync-type = rsync\nsync-uri = {RSYNC_URI}\nauto-sync = yes\n" if "--webrsync" not in args and (env.root or "--rsync" in args or rsync_reachable())
+            else f"[gentoo]\nlocation = {env.tree}\nsync-type = webrsync\nsync-uri = https://distfiles.gentoo.org/snapshots\nauto-sync = yes\n")
            + (f"sync-rsync-verify-metamanifest = yes\nsync-openpgp-key-path = {KEY}\n" if os.path.exists(env.p(KEY)) else ""))
     if not os.path.exists(env.p(KEY)):
         print("warning: the Gentoo release key is not installed, so the tree is not signature-checked (install sec-keys/openpgp-keys-gentoo-release)")
