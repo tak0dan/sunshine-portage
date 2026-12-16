@@ -4,7 +4,7 @@
 - **Gentoo Prefix / RAP** (Gentoo on another OS, in an offset `EPREFIX`): safest, never collides, but carries its own libc and toolchain,
   so builds are large and slow; it is the fallback if the shared-root design below proves unsafe.
 - **The Arch `portage` package** (AUR, the PyPI wheel 3.0.77): ships `emerge`, `make.globals`, `repos.conf` defaults but no profile or tree.
-  It runs on Arch with `ROOT=/`, nothing else needed except the `portage` user, a tree and a profile.
+  It is prefixed (see Known limits), so it is not usable as it is.
 - **`package.provided`**: Portage's own way to say "this is already installed by something else" (used by Docker images and Prefix).
 - **Exherbo/Funtoo** keep the same idea (one owner per file, an explicit list of what the base supplies); no tool to copy there.
 
@@ -22,11 +22,20 @@ One owner per file, decided by who installed the package.
    in the image is on the pacman list. `sunshine-portage check` re-verifies the whole system.
 5. **The interpreter refuses instead of guessing**: asking Portage for a base package (`-S glibc`) or removing one (`-R glibc`) is an error that
    points to pacman; unknown names are searched in the Gentoo tree and used only when exactly one package matches (with a note).
-6. **Sync** is rsync (signature-checked when the Gentoo release key is installed), falling back to `emerge-webrsync` over https when the
-   network blocks port 873. An optional **binary host** (`getbinpkg`, `x86-64` or `x86-64-v3` chosen from the CPU) avoids long builds.
+6. **Sync** is rsync, falling back to `emerge-webrsync` over https when the network blocks port 873. It is always signature-checked:
+   without the Gentoo release key or `gemato`, `setup` refuses. An optional **binary host** (`getbinpkg`, `x86-64` or `x86-64-v3` chosen
+   from the CPU) is configured only when `getuto` succeeds, and signatures are then required (`binpkg-request-signature`).
 7. The profile is the highest `default/linux/amd64/NN.N/systemd`.
 
+## Failing closed
+- The guard merges nothing without a pacman file list newer than the pacman database. `map` removes the old list before it builds a new
+  one, so a failed or interrupted run leaves none. Paths are compared through the merged-/usr links (`/bin` is `/usr/bin`).
+- `setup`, `map`, `check` and the interpreter return an error when a step, the pacman database or Portage itself cannot be trusted.
+
 ## Known limits
+- **The Arch/AUR `portage` package cannot be used.** Installed from the PyPI wheel it has `EPREFIX=/usr`, so it reads
+  `/usr/etc/portage` and records packages in `/usr/var/db/pkg`. It must be built from the sdist with meson and `-Deprefix=`
+  (`tests/container-arch.sh` does so). `setup` and the interpreter refuse a prefixed Portage.
 - Shared `ROOT=/` means a Portage-built library can be replaced by a newer pacman one (ABI drift); `emerge @preserved-rebuild` and `-Syu`
   on both sides are the remedy. Pinning is by `package.provided` versions only.
 - Names differ between distributions: the map covers common packages; the rest is found by tree search.
