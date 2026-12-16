@@ -3,7 +3,7 @@
  "_doc": "entries: Arch name -> Gentoo atom (what `sunshine-portage -S NAME` installs). provided: Arch packages owned by pacman, shown to Portage as already installed (package.provided) and refused by -S/-R.",
  "entries": {
   "alacritty": {
-   "atom": "x11-terms/alacritty"
+   "atom": "gui-terms/alacritty"
   },
   "apache": {
    "atom": "www-servers/apache",
@@ -40,13 +40,10 @@
    "atom": "app-arch/bzip2"
   },
   "calc": {
-   "atom": "sci-calculators/calc"
+   "atom": "sci-mathematics/calc"
   },
   "ccache": {
    "atom": "dev-util/ccache"
-  },
-  "chromium": {
-   "atom": "www-client/chromium"
   },
   "clang": {
    "atom": "llvm-core/clang"
@@ -100,7 +97,7 @@
    "atom": "sys-apps/flatpak"
   },
   "foot": {
-   "atom": "gui-apps/foot"
+   "atom": "gui-terms/foot"
   },
   "fzf": {
    "atom": "app-shells/fzf"
@@ -224,9 +221,6 @@
   "neovim": {
    "atom": "app-editors/neovim"
   },
-  "neovim-qt": {
-   "atom": "app-editors/neovim-qt"
-  },
   "nginx": {
    "atom": "www-servers/nginx"
   },
@@ -259,7 +253,7 @@
    "atom": "net-vpn/openvpn"
   },
   "p7zip": {
-   "atom": "app-arch/p7zip"
+   "atom": "app-arch/7zip"
   },
   "pandoc-cli": {
    "atom": "app-text/pandoc",
@@ -325,7 +319,7 @@
    "atom": "app-misc/screen"
   },
   "sddm": {
-   "atom": "x11-misc/sddm"
+   "atom": "gui-apps/sddm"
   },
   "shellcheck": {
    "atom": "dev-util/shellcheck"
@@ -334,17 +328,13 @@
    "atom": "sys-apps/smartmontools"
   },
   "spectacle": {
-   "atom": "kde-apps/spectacle"
+   "atom": "kde-plasma/spectacle"
   },
   "sqlite": {
    "atom": "dev-db/sqlite"
   },
   "starship": {
    "atom": "app-shells/starship"
-  },
-  "steam": {
-   "atom": "games-util/steam-launcher",
-   "note": "needs the Steam overlay or the games-util/steam-launcher ebuild with 32-bit USE (multilib)"
   },
   "stow": {
    "atom": "app-admin/stow"
@@ -363,9 +353,6 @@
   },
   "thunderbird": {
    "atom": "mail-client/thunderbird"
-  },
-  "tldr": {
-   "atom": "app-misc/tldr"
   },
   "tmux": {
    "atom": "app-misc/tmux"
@@ -464,7 +451,6 @@
   "ncurses": "sys-libs/ncurses",
   "networkmanager": "net-misc/networkmanager",
   "openssl": "dev-libs/openssl",
-  "pacman": "sys-apps/pacman",
   "pam": "sys-libs/pam",
   "pipewire": "media-video/pipewire",
   "python": "dev-lang/python",
