@@ -9,6 +9,7 @@ Library use (Midra and Priorus share this):
 Nothing is guessed silently: every name or flag whose meaning differs in Portage produces a note, and an unknown name is an error."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -69,6 +70,8 @@ class Env:
     map_path: str | None = None
     tree: str = "/var/db/repos/gentoo"
     which: callable = shutil.which
+    run: callable = subprocess.run
+    has_gemato: callable = lambda: importlib.util.find_spec("gemato") is not None
 
     def p(self, path: str) -> str:
         return os.path.join(self.root, path.lstrip("/")) if self.root else path
@@ -223,6 +226,9 @@ def _sync_op(plan, fl, targets, m, env, ask):
         n("searching Gentoo package names and descriptions (Gentoo names differ from Arch names; categories are shown as category/name)")
         return plan
     if fl.get("i"):
+        if not targets:
+            plan.error, plan.status = "-Si needs a package name", 2
+            return plan
         for t in targets:
             a, notes, e = resolve(t, m, env)
             plan.notes += notes
@@ -233,7 +239,10 @@ def _sync_op(plan, fl, targets, m, env, ask):
         n("-Si shows the build plan, the version and the USE flags Portage would use")
         return plan
     if fl.get("c"):
-        plan.commands.append(["eclean-dist", "--deep"] if env.which("eclean-dist") else ["emaint", "--fix", "binhost"])
+        if not env.which("eclean-dist"):
+            plan.error, plan.status = "-Sc needs eclean-dist (install app-portage/gentoolkit); nothing was cleaned", 1
+            return plan
+        plan.commands.append(["eclean-dist", "--deep"])
         n("-Sc maps to cleaning the distfiles Portage downloaded")
         return plan
     if fl.get("y"):
@@ -383,23 +392,45 @@ def gentoo_version(pv: str) -> str | None:
     return m.group(0) if m else None
 
 
+class MapError(Exception):
+    """The ownership map cannot be trusted. Callers must fail; an empty or partial map would disable the guard."""
+
+
+# Arch's merged-/usr links: the two spellings are one file. data/bashrc.sunshine applies the same table.
+ALIASES = (("/usr/sbin/", "/usr/bin/"), ("/bin/", "/usr/bin/"), ("/sbin/", "/usr/bin/"),
+           ("/usr/lib64/", "/usr/lib/"), ("/lib/", "/usr/lib/"), ("/lib64/", "/usr/lib/"))
+
+
+def canonical(path: str) -> str:
+    for alias, real in ALIASES:
+        if path.startswith(alias):
+            return real + path[len(alias):]
+    return path
+
+
 def pacman_files(env: Env) -> set[str]:
     out: set[str] = set()
     d = env.p("/var/lib/pacman/local")
     if not os.path.isdir(d):
-        return out
+        raise MapError(f"pacman database not found: {d}")
     for pkg in os.listdir(d):
-        f = os.path.join(d, pkg, "files")
-        if os.path.exists(f):
-            sect = False
-            for line in open(f, errors="replace"):
-                line = line.rstrip("\n")
-                if line == "%FILES%":
-                    sect = True
-                elif line.startswith("%"):
-                    sect = False
-                elif sect and line and not line.endswith("/"):
-                    out.add("/" + line)
+        if not os.path.isdir(os.path.join(d, pkg)):   # ALPM_DB_VERSION
+            continue
+        try:
+            with open(os.path.join(d, pkg, "files"), errors="surrogateescape") as f:
+                lines = f.read().split("\n")
+        except OSError as e:
+            raise MapError(f"pacman package {pkg} has no readable file list: {e}") from e
+        sect = False
+        for line in lines:
+            if line == "%FILES%":
+                sect = True
+            elif line.startswith("%"):
+                sect = False
+            elif sect and line and not line.endswith("/"):
+                out.add("/" + line)
+    if not out:
+        raise MapError(f"the pacman database lists no files: {d}")
     return out
 
 
@@ -408,18 +439,23 @@ def portage_files(env: Env) -> dict[str, str]:
     for c, pv, d in vdb(env):
         p = os.path.join(d, "CONTENTS")
         if os.path.exists(p):
-            for line in open(p, errors="replace"):
+            for line in open(p, errors="surrogateescape"):
                 parts = line.rstrip("\n").split(" ")
                 if parts[0] == "obj":
-                    out["/" + " ".join(parts[1:-2]).lstrip("/")] = f"{c}/{pv}"
+                    out[canonical("/" + " ".join(parts[1:-2]).lstrip("/"))] = f"{c}/{pv}"
                 elif parts[0] == "sym":
-                    out["/" + (" ".join(parts[1:parts.index("->")]) if "->" in parts else parts[1]).lstrip("/")] = f"{c}/{pv}"
+                    out[canonical("/" + (" ".join(parts[1:parts.index("->")]) if "->" in parts else parts[1]).lstrip("/"))] = f"{c}/{pv}"
     return out
 
 
 def generate(env: Env, m: dict | None = None) -> dict:
     """Write package.provided (what pacman supplies, so Portage never rebuilds it) and the sorted list of pacman-owned files used by the
     Portage preinst guard. Returns the ownership summary, including any file owned twice (must be empty)."""
+    state = env.p("/var/lib/sunshine-portage")
+    listing = os.path.join(state, "pacman-files")
+    # Drop the old list first: whatever fails below, the Portage guard then refuses to merge instead of using stale data.
+    if os.path.lexists(listing):
+        os.remove(listing)
     m = m or load_map(env.map_path)
     pv_by = {}
     d = env.p("/var/lib/pacman/local")
@@ -433,22 +469,23 @@ def generate(env: Env, m: dict | None = None) -> dict:
             v = gentoo_version(pv_by[arch])
             (prov if v else skipped).append(f"{atom}-{v}" if v else arch)
     pf = sorted(pacman_files(env))
-    state = env.p("/var/lib/sunshine-portage")
     os.makedirs(state, exist_ok=True)
     os.makedirs(env.p("/etc/portage/profile"), exist_ok=True)
     with open(env.p("/etc/portage/profile/package.provided"), "w") as f:
         f.write("# generated by sunshine-portage map; do not edit. These are owned by pacman.\n" + "".join(x + "\n" for x in prov))
-    with open(os.path.join(state, "pacman-files"), "w") as f:
+    with open(listing + ".new", "w", errors="surrogateescape") as f:
         f.write("".join(x + "\n" for x in pf))
-    both = sorted(set(pf) & set(portage_files(env)))
+    theirs = portage_files(env)
+    both = sorted(set(pf) & set(theirs))
+    os.replace(listing + ".new", listing)
     summary = {"provided": prov, "unversioned_skipped": skipped, "pacman_files": len(pf),
-               "portage_files": len(portage_files(env)), "owned_twice": both}
+               "portage_files": len(theirs), "owned_twice": both}
     with open(os.path.join(state, "ownership.json"), "w") as f:
         json.dump(summary, f, indent=1)
     return summary
 
 
-def run_plan(plan: Plan, stream=sys.stdout, err=sys.stderr, dry: bool = False) -> int:
+def run_plan(plan: Plan, stream=sys.stdout, err=sys.stderr, dry: bool = False, env: Env | None = None) -> int:
     tty = err.isatty()
     for note in plan.notes:
         print(("\033[2m:: " + note + "\033[0m") if tty else "note: " + note, file=err)
@@ -459,14 +496,49 @@ def run_plan(plan: Plan, stream=sys.stdout, err=sys.stderr, dry: bool = False) -
         if plan.output:
             print(plan.output, file=stream)
         return plan.status
+    env = env or Env()
     for c in plan.commands:
         if dry:
             print(" ".join(c), file=stream)
             continue
-        if not shutil.which(c[0]):
+        if not env.which(c[0]):
             print(f"error: {c[0]} is not installed (is Portage set up? run: sunshine-portage setup)", file=err)
             return 127
-        r = subprocess.run(c)
+        why = unsafe_to_merge(c, env)
+        if why:
+            print(f"error: {why}; nothing was changed", file=err)
+            return 1
+        r = env.run(c)
         if r.returncode:
-            return r.returncode
+            return r.returncode if r.returncode > 0 else 128 - r.returncode
     return 0
+
+
+def prefix_problem(env: Env) -> str | None:
+    """sunshine-portage configures /etc/portage and /var/db/pkg. A Portage built with a prefix (the Arch wheel: /usr) reads neither."""
+    try:
+        r = env.run(["portageq", "envvar", "EPREFIX"], capture_output=True, text=True)
+    except OSError as e:
+        return f"cannot run portageq: {e}"
+    if r.returncode:
+        return "portageq does not work, so Portage's configuration cannot be verified"
+    if r.stdout.strip():
+        return (f"this Portage is built with EPREFIX={r.stdout.strip()}: it ignores /etc/portage, the ownership guard "
+                "and /var/db/pkg")
+    return None
+
+
+def unsafe_to_merge(cmd: list[str], env: Env) -> str | None:
+    """Reason not to run a command that changes installed files on a pacman base, or None. Midra (no pacman) is not concerned."""
+    if cmd[0] != "emerge" or {"--sync", "--search", "--pretend"} & set(cmd) or not os.path.isdir(env.p("/var/lib/pacman/local")):
+        return None
+    listing = env.p("/var/lib/sunshine-portage/pacman-files")
+    try:
+        with open(env.p("/etc/portage/bashrc")) as f:
+            hooked = "bashrc.sunshine" in f.read()
+        ready = hooked and os.path.getsize(listing) > 0
+    except OSError:
+        ready = False
+    if not ready:
+        return "the pacman/Portage guard is not set up (run: sunshine-portage setup)"
+    return prefix_problem(env)

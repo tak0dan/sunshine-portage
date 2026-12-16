@@ -1,13 +1,15 @@
 # Maintainer: tak0dan <200241398+tak0dan@users.noreply.github.com>
 pkgname=sunshine-portage
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc='Pacman-style commands for Gentoo Portage on an Arch base, with a generated pacman/Portage ownership map'
 arch=('any')
 url='https://github.com/tak0dan/sunshine-portage'
 license=('GPL-3.0-or-later')
-# portage is the AUR wheel package (3.0.77+); the Sunshine repo carries it, as it does other AUR packages.
-depends=('python' 'portage' 'rsync' 'gnupg' 'pacman')
+# The AUR portage package (the PyPI wheel) is built with EPREFIX=/usr and is refused by setup.
+# gemato and openpgp-keys-gentoo-release are not in Arch or the AUR yet; without them nothing downloaded could be verified, so the
+# package is deliberately uninstallable until the Sunshine repo carries them. portage must be built with an empty EPREFIX.
+depends=('python' 'portage' 'gemato' 'openpgp-keys-gentoo-release' 'rsync' 'gnupg' 'pacman')
 optdepends=('eix: faster -Ss' 'gentoolkit: eclean-dist for -Sc')
 
 package() {

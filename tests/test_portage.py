@@ -21,6 +21,42 @@ def mkroot():
     return r
 
 
+class FakeSystem:
+    """Stands in for the external programs: portageq, emerge, getuto, groupadd, useradd, getent."""
+    def __init__(self, root):
+        self.root, self.prefix, self.gemato, self.no_user = root, "", True, False
+        self.fail, self.missing, self.log, self.sync_creates_tree, self.emerge_rc = set(), set(), [], False, 0
+        key = root + setup.KEY
+        os.makedirs(os.path.dirname(key), exist_ok=True); open(key, "w").write("key\n")
+
+    def tree(self):
+        os.makedirs(self.root + "/var/db/repos/gentoo/profiles/default/linux/amd64/23.0/systemd", exist_ok=True)
+        open(self.root + "/var/db/repos/gentoo/profiles/repo_name", "w").write("gentoo\n")
+
+    def run(self, cmd, **kw):
+        self.log.append(cmd)
+        name = cmd[0]
+        rc, out = 0, ""
+        if name in self.fail:
+            rc = 1
+        elif name == "portageq":
+            out = self.prefix + "\n"
+        elif name == "getent":
+            rc = 2 if self.no_user else 0
+        elif name == "emerge":
+            rc = self.emerge_rc
+            if "--sync" in cmd and self.sync_creates_tree:
+                self.tree()
+        return subprocess.CompletedProcess(cmd, rc, out, "")
+
+    def calls(self, name):
+        return [c for c in self.log if c[0] == name]
+
+    def env(self):
+        return Env(root=self.root, which=lambda n: None if n in self.missing or n in ("eix", "eclean-dist") else "/usr/bin/" + n,
+                   run=self.run, has_gemato=lambda: self.gemato)
+
+
 class Map(unittest.TestCase):
     def test_shipped_map_valid(self):
         self.assertEqual(sp.validate_map(sp.load_map()), [])
@@ -140,7 +176,7 @@ class Ownership(unittest.TestCase):
     def test_guard_script_blocks_collision(self):
         r = mkroot(); d = tempfile.mkdtemp()
         os.makedirs(d + "/usr/bin"); open(d + "/usr/bin/bash", "w").close()
-        lst = r + "/pl"; open(lst, "w").write("/usr/bin/bash\n")
+        lst = r + "/pl"; open(lst, "w").write("/usr/bin/bash\n"); os.utime(lst, (2**31, 2**31))
         script = open(os.path.join(HERE, "../data/bashrc.sunshine")).read().replace("/var/lib/sunshine-portage/pacman-files", lst)
         pre = "die(){ echo DIE; exit 9; }; eerror(){ :; }; CATEGORY=a PF=b; EBUILD_PHASE=preinst; D=%s;\n"
         run = lambda D: subprocess.run(["bash", "-c", pre % D + script], capture_output=True, text=True)
@@ -149,7 +185,7 @@ class Ownership(unittest.TestCase):
         self.assertEqual(run(d).returncode, 0)
 
     def test_setup_idempotent(self):
-        env = Env(root=self.r); os.makedirs(self.r + "/var/db/repos/gentoo/profiles/default/linux/amd64/23.0/systemd")
+        fake = FakeSystem(self.r); fake.tree(); env = fake.env()
         for _ in range(2): self.assertEqual(setup.main(["--binhost"], env), 0)
         mk = open(self.r + "/etc/portage/make.conf").read()
         self.assertEqual(mk.count("source /etc/portage/sunshine.conf"), 1)
@@ -164,7 +200,7 @@ if __name__ == "__main__":
 
 class SyncChoice(unittest.TestCase):
     def test_webrsync_when_rsync_blocked(self):
-        r = mkroot(); env = Env(root=r)
+        r = mkroot(); fake = FakeSystem(r); fake.tree(); env = fake.env()
         setup.main(["--webrsync"], env)
         self.assertIn("sync-type = webrsync", open(r + "/etc/portage/repos.conf/gentoo.conf").read())
         setup.main([], env)

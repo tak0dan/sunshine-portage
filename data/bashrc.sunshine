@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Sourced by /etc/portage/bashrc. Refuses to merge a Portage package that would overwrite a file pacman owns.
+# Fails closed: without a current list of pacman's files nothing is merged.
 if [[ ${EBUILD_PHASE} == preinst ]]; then
 	_sp_list=/var/lib/sunshine-portage/pacman-files
-	if [[ -s ${_sp_list} ]]; then
-		_sp_bad=$(cd "${D}" && find . \( -type f -o -type l \) | sed 's|^\.||' | LC_ALL=C sort | LC_ALL=C comm -12 - "${_sp_list}")
-		if [[ -n ${_sp_bad} ]]; then
-			eerror "sunshine-portage: ${CATEGORY}/${PF} would overwrite files owned by pacman:"
-			eerror "${_sp_bad}"
-			die "file collision with pacman (see /usr/share/doc/sunshine-portage)"
-		fi
+	[[ -s ${_sp_list} ]] || die "sunshine-portage: no list of pacman's files; run: sunshine-portage map"
+	[[ ! /var/lib/pacman/local -nt ${_sp_list} ]] || die "sunshine-portage: pacman changed packages after the list was made; run: sunshine-portage map"
+	# the sed table mirrors ALIASES in sunshine_portage (merged /usr)
+	_sp_bad=$(set -o pipefail; cd "${D}" && find . \( -type f -o -type l \) \
+		| sed -e 's|^\.||' -e 's|^/usr/sbin/|/usr/bin/|' -e 's|^/s\{0,1\}bin/|/usr/bin/|' \
+			-e 's|^/usr/lib64/|/usr/lib/|' -e 's|^/lib\(64\)\{0,1\}/|/usr/lib/|' \
+		| LC_ALL=C sort -u | LC_ALL=C comm -12 - "${_sp_list}") \
+		|| die "sunshine-portage: could not compare the package with pacman's files"
+	if [[ -n ${_sp_bad} ]]; then
+		eerror "sunshine-portage: ${CATEGORY}/${PF} would overwrite files owned by pacman:"
+		eerror "${_sp_bad}"
+		die "file collision with pacman (see /usr/share/doc/sunshine-portage)"
 	fi
 fi

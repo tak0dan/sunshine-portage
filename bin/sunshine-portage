@@ -3,31 +3,41 @@
 """sunshine-portage: pacman-style commands for Portage.  See `sunshine-portage --help`."""
 import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
-from sunshine_portage import Env, translate, run_plan, generate, load_map, validate_map, pacman_files, portage_files  # noqa: E402
+from sunshine_portage import Env, translate, run_plan, generate, load_map, validate_map, pacman_files, portage_files, MapError  # noqa: E402
 from sunshine_portage import setup as _setup  # noqa: E402
 
-HELP = """usage: sunshine-portage [-S|-R|-Q ...] | map | check | setup [--binhost] | validate-map | --help
+HELP = """usage: sunshine-portage [-S|-R|-Q ...] | map | check | setup [--sync] [--binhost] | validate-map | --help
   -S NAME           install (emerge)       --needed --noconfirm are honoured     -Syu   sync the tree and upgrade the world set
   -Ss TERM / -Si    search / show the build plan      -R NAME  remove (emerge --depclean)
   -Q / -Qi / -Ql / -Qo / -Qe / -Qu     what Portage installed, its info, files, owner, explicit, upgrades (read from /var/db/pkg)
   --dry-run         print the commands instead of running them
   map               regenerate package.provided and the pacman file list; prints the ownership summary
   check             exit 1 if any file is owned by both pacman and Portage
-  setup [--binhost] configure Portage on this Arch base (profile, repos.conf, make.conf source line, optional binary host)
+  setup [--sync] [--binhost]
+                    configure Portage on this Arch base (repos.conf, make.conf, guard, profile; --sync also fetches the tree).
+                    Exit 0 only when complete; 3 = no Gentoo tree yet; 1 = refused or failed
 Names are Arch names; the map translates them and every translation or difference is printed as 'note:' on stderr."""
 
 a = sys.argv[1:]
 if not a or a[0] in ("-h", "--help", "help"):
     print(HELP); sys.exit(0 if a else 2)
 env = Env()
-if a[0] == "map":
-    import json; print(json.dumps(generate(env), indent=1)); sys.exit(0)
-if a[0] == "check":
-    both = sorted(set(pacman_files(env)) & set(portage_files(env)))
-    print("\n".join(both) if both else "ok: no file is owned twice"); sys.exit(1 if both else 0)
+if a[0] in ("map", "check"):
+    env = Env(root=os.environ.get("SUNSHINE_PORTAGE_ROOT", ""))   # alternate root, for the tests
+    try:
+        if a[0] == "map":
+            import json
+            summary = generate(env); print(json.dumps(summary, indent=1))
+            if summary["owned_twice"]:
+                print("error: files are owned by both pacman and Portage", file=sys.stderr)
+            sys.exit(1 if summary["owned_twice"] else 0)
+        both = sorted(set(pacman_files(env)) & set(portage_files(env)))
+        print("\n".join(both) if both else "ok: no file is owned twice"); sys.exit(1 if both else 0)
+    except (MapError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr); sys.exit(2)
 if a[0] == "validate-map":
     bad = validate_map(load_map()); print("\n".join(bad) or "ok"); sys.exit(1 if bad else 0)
 if a[0] == "setup":
     sys.exit(_setup.main(a[1:], env))
 dry = "--dry-run" in a
-sys.exit(run_plan(translate([x for x in a if x != "--dry-run"], env), dry=dry))
+sys.exit(run_plan(translate([x for x in a if x != "--dry-run"], env), dry=dry, env=env))
