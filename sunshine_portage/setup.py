@@ -90,6 +90,10 @@ def _setup(args: list[str], env: Env) -> int:
         raise SetupError(f"the Gentoo release key is missing ({KEY}); the tree could not be signature-checked")
     if not env.has_gemato():
         raise SetupError("gemato is missing; the tree could not be signature-checked")
+    if not env.which("wget"):
+        raise SetupError("wget is missing; Portage could not download any source")
+    if not env.which("gtar"):
+        raise SetupError("gtar is missing (Portage unpacks with it; on Arch it is a link to tar)")
     if binhost and not env.which("getuto"):
         raise SetupError("getuto is missing; binary packages could not be signature-checked (omit --binhost to build from source)")
     if not env.root:

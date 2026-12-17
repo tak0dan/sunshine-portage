@@ -1,34 +1,50 @@
 #!/bin/bash
-# Arch container: Portage (the Arch `portage` wheel package contents) next to pacman, the hook leaves both consistent.
-# Heavy: run as   flock "$HEAVY_LOCK" tests/container-arch.sh
+# Arch container, real pacman and real Portage, end to end:
+#   1. the AUR portage package contents (PyPI wheel, EPREFIX=/usr) are refused and nothing is configured;
+#   2. with an unprefixed Portage (upstream sdist, meson) but no gemato / release key, setup is refused;
+#   3. with all three: signature-checked sync, a real emerge next to pacman, both guards, removal.
+# gemato, the Gentoo key and an unprefixed portage are not in Arch or the AUR; this script supplies them itself (pinned by checksum,
+# except the key, which comes over https from Gentoo). Heavy: run as   flock "$HEAVY_LOCK" tests/container-arch.sh
 set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
-docker rm -f priorus-arch >/dev/null 2>&1
-exec docker run --rm --name priorus-arch --memory 2g -v "$here":/src:ro archlinux:latest bash -c '
+exec docker run --rm --name priorus-arch-$$ --memory 2g -v "$here":/src:ro archlinux:latest bash -c '
 set -u; fail=0
 ok(){ echo "PASS $1"; }; no(){ echo "FAIL $1"; fail=$((fail+1)); }
-pacman -Sy --noconfirm --needed python python-pip python-installer rsync gnupg git >/dev/null 2>&1 || { echo FAIL pacman-deps; exit 1; }
-cd /tmp && python -c "import urllib.request as u;u.urlretrieve(\"https://files.pythonhosted.org/packages/py3/p/portage/portage-3.0.77-py3-none-any.whl\",\"p.whl\")" \
-  && python -m installer --destdir=/ p.whl >/dev/null && ok "Arch portage package contents (wheel, as in the AUR PKGBUILD) installed" || no wheel
-cp -r /src /sp && cd /sp
-install -d /usr/share/sunshine-portage && cp data/bashrc.sunshine /usr/share/sunshine-portage/
-python3 bin/sunshine-portage validate-map | grep -q ok && ok "map validates" || no map
-python3 bin/sunshine-portage setup --webrsync >/dev/null && ok "setup on Arch" || no setup
-grep -q "source /usr/share/sunshine-portage/bashrc.sunshine" /etc/portage/bashrc && ok "guard hooked into /etc/portage/bashrc" || no bashrc
-[ -s /etc/portage/profile/package.provided ] && grep -q "sys-libs/glibc-" /etc/portage/profile/package.provided && ok "package.provided lists the pacman glibc" || no provided
-n=$(wc -l < /var/lib/sunshine-portage/pacman-files); [ "$n" -gt 1000 ] && ok "pacman file list: $n files" || no "pacman files"
-# a Portage package that collides with a pacman file must be refused, and an innocent one merged: fake image through the guard
-mkdir -p /tmp/img/usr/bin; : > /tmp/img/usr/bin/bash
-bash -c "die(){ echo DIE; exit 9; }; eerror(){ :; }; CATEGORY=a PF=b EBUILD_PHASE=preinst D=/tmp/img; source /usr/share/sunshine-portage/bashrc.sunshine" >/dev/null; [ $? = 9 ] && ok "guard refuses a file pacman owns (/usr/bin/bash)" || no "guard refuse"
-rm /tmp/img/usr/bin/bash; : > /tmp/img/usr/bin/sunshine-test-only
-bash -c "die(){ exit 9; }; eerror(){ :; }; CATEGORY=a PF=b EBUILD_PHASE=preinst D=/tmp/img; source /usr/share/sunshine-portage/bashrc.sunshine"; [ $? = 0 ] && ok "guard allows a new file" || no "guard allow"
-# a real emerge --pretend of a mapped package would need the tree; here: fake Portage-owned package, then the map must stay consistent
-d=/var/db/pkg/app-text/tree-9.9; mkdir -p $d; printf "obj /usr/bin/sunshine-test-only abc 1\n" > $d/CONTENTS
-python3 bin/sunshine-portage check | grep -q ok && ok "check: nothing owned twice" || no check
-# pacman installs and removes a package: hook-equivalent refresh keeps the map consistent
-pacman -S --noconfirm --needed tree >/dev/null 2>&1 && python3 bin/sunshine-portage map >/dev/null && grep -qx /usr/bin/tree /var/lib/sunshine-portage/pacman-files && ok "pacman -S tree: map refreshed, tree is pacman-owned" || no "pacman tree"
-python3 bin/sunshine-portage -S --dry-run tree 2>&1 | grep -q "emerge" && ok "interpreter still maps -S tree (Portage side) without touching pacman files" || no "interp"
-printf "obj /usr/bin/tree abc 1\n" >> $d/CONTENTS
-python3 bin/sunshine-portage check >/dev/null; [ $? = 1 ] && ok "check detects an injected double owner" || no "check detect"
-cp /src/hooks/sunshine-portage-map.hook /tmp/h && grep -q "Exec = " /tmp/h && ok "alpm hook present"
+sp(){ python /sp/bin/sunshine-portage "$@"; }
+fatal(){ echo "FAIL $1"; exit 1; }
+get(){ curl -sfL -o "/tmp/${1##*/}" "$1" && echo "$2  /tmp/${1##*/}" | sha256sum -c --quiet; }
+pacman -Syu --noconfirm --needed python python-installer python-requests rsync wget gnupg base-devel meson ninja >/dev/null 2>&1 || fatal pacman-deps
+cp -r /src /sp; cd /sp; install -D data/bashrc.sunshine /usr/share/sunshine-portage/bashrc.sunshine
+files=https://files.pythonhosted.org/packages
+get $files/py3/p/portage/portage-3.0.77-py3-none-any.whl 8e21cd1fd93ebfd713859217e17df0fd5e50872fda76bb3bd4c37eebc1e16f14 || fatal wheel
+python -m installer --destdir=/tmp/wheel /tmp/portage-3.0.77-py3-none-any.whl >/dev/null && cp -a /tmp/wheel/. / || fatal wheel-install
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "EPREFIX=/usr" /tmp/out && [ ! -e /etc/portage/sunshine.conf ] && ok "AUR-style portage (EPREFIX=/usr) is refused, nothing written" || { no prefixed; cat /tmp/out; }
+(cd /tmp/wheel && find . \( -type f -o -type l \) -print0) | (cd / && xargs -0 rm -f --)
+get $files/db/56/c340199f7997bc3fe62090680ab298dcbd73ffbec99be53debbc9a434a4b/portage-3.0.77.tar.gz 86c1ab598cfbe07cac9a0ff9d480cdbf867adb4c02b4f03dfe549af297efcd0f || fatal sdist
+(cd /tmp && tar xzf portage-3.0.77.tar.gz && cd portage-3.0.77 && meson setup build --prefix=/usr --sysconfdir=/etc --localstatedir=/var -Deprefix= >/tmp/meson.log 2>&1 && meson install -C build >>/tmp/meson.log 2>&1) || { tail -20 /tmp/meson.log; fatal meson; }
+[ -z "$(portageq envvar EPREFIX)" ] && ok "unprefixed portage built from the upstream sdist" || fatal eprefix
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "release key is missing" /tmp/out && ok "setup refuses without the release key" || { no "no key"; cat /tmp/out; }
+install -d /usr/share/openpgp-keys && curl -sf https://qa-reports.gentoo.org/output/service-keys.gpg -o /usr/share/openpgp-keys/gentoo-release.asc || fatal key
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "gemato is missing" /tmp/out && ok "setup refuses without gemato" || { no "no gemato"; cat /tmp/out; }
+get $files/61/10/fc08597a94a5a12bf105c51ec926e21a6ea86e93a73c5db095f7eba92401/gemato-20.15-py3-none-any.whl ccd96c572dd05e3120505d9e11c4a6cae6e8d7bb6774ff9dd9d49ba5bb05f8fc && python -m installer --destdir=/ /tmp/gemato-20.15-py3-none-any.whl >/dev/null || fatal gemato
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "gtar is missing" /tmp/out && ok "setup refuses without gtar" || { no "no gtar"; cat /tmp/out; }
+ln -s tar /usr/bin/gtar    # what the sunshine-portage package installs
+sp setup --binhost >/tmp/out 2>&1; [ $? = 1 ] && grep -q "getuto is missing" /tmp/out && ok "--binhost refused without getuto" || { no binhost; cat /tmp/out; }
+before=$(pacman -Qkk 2>&1 | grep -v ": 0 altered" | grep -c altered)
+timeout 1500 python bin/sunshine-portage setup --sync >/tmp/out 2>&1; rc=$?; tail -4 /tmp/out
+[ $rc = 0 ] && ok "setup --sync: verified sync, profile, ownership map" || fatal "setup --sync (rc=$rc)"
+timeout 2400 python bin/sunshine-portage -S --needed --noconfirm tree >/tmp/out 2>&1 && [ -x /usr/bin/tree ] && ok "emerge tree on the Arch base through -S" || { no "install tree"; tail -15 /tmp/out; head -40 /var/tmp/portage/app-text/tree-*/temp/build.log; }
+sp check | grep -q ok && ok "check: nothing owned twice" || no check
+after=$(pacman -Qkk 2>&1 | grep -v ": 0 altered" | grep -c altered)
+[ "$before" = "$after" ] && ok "pacman -Qkk unchanged by the merge ($after packages with altered files before and after)" || no "Qkk $before -> $after"
+pacman -S --noconfirm tree >/tmp/out 2>&1; [ $? != 0 ] && grep -q "exists in filesystem" /tmp/out && ok "pacman refuses to overwrite the Portage file" || { no "pacman overwrite"; tail /tmp/out; }
+sp -R --noconfirm tree >/tmp/out 2>&1 && [ ! -e /usr/bin/tree ] && ok "-R removes" || { no "-R"; tail -20 /tmp/out; }
+# pacman changes the database (and the alpm hook did not run): the list is older, a merge that collides with nothing is still refused
+pacman -S --noconfirm tree >/dev/null 2>&1 && pacman -R --noconfirm tree >/dev/null 2>&1 || fatal "pacman tree"
+emerge --oneshot app-text/tree >/tmp/out 2>&1; [ $? != 0 ] && grep -q "after the list was made" /tmp/out && [ ! -e /usr/bin/tree ] && ok "real emerge refuses a list older than pacman (hook not run)" || { no stale; tail -30 /tmp/out; }
+pacman -S --noconfirm tree >/dev/null 2>&1 || fatal "pacman tree again"
+sp map >/dev/null || no map
+before_sum=$(sha256sum /usr/bin/tree)
+# collision-protect would also refuse an unowned file, so switch it off to prove the pacman guard by itself
+FEATURES="-collision-protect -protect-owned" emerge --oneshot app-text/tree >/tmp/out 2>&1; [ $? != 0 ] && grep -q "would overwrite files owned by pacman" /tmp/out && [ "$before_sum" = "$(sha256sum /usr/bin/tree)" ] && ok "real emerge: the guard alone protects a pacman file" || { no guard; tail -30 /tmp/out; }
 echo "FAILURES=$fail"; exit $fail'

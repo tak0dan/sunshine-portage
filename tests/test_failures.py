@@ -106,6 +106,14 @@ class Setup(unittest.TestCase):
         self.assertNotEqual(self.run_setup(), 0)
         self.assertFalse(self.conf("repos.conf/gentoo.conf"))
 
+    def test_missing_download_tool_is_refused(self):
+        self.fake.missing.add("wget")     # Portage's default fetcher; without it every install fails after a "successful" setup
+        self.assertEqual(self.run_setup("--sync"), 1)
+
+    def test_missing_gtar_is_refused(self):
+        self.fake.missing.add("gtar")     # Portage unpacks with `gtar`, the name Gentoo gives GNU tar; Arch only has `tar`
+        self.assertEqual(self.run_setup("--sync"), 1)
+
     def test_broken_portageq_is_refused(self):
         self.fake.fail.add("portageq")
         self.assertNotEqual(self.run_setup(), 0)
