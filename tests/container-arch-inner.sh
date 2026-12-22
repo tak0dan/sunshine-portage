@@ -23,7 +23,7 @@ ln -s tar /usr/bin/gtar    # what the sunshine-portage package installs
 sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "sandbox is missing" /tmp/out && ok "setup refuses without sandbox (builds would be unconfined)" || { no "no sandbox"; cat /tmp/out; }
 # what the gentoo-sandbox package builds: the upstream release tarball, 64-bit, into /usr
 pacman -S --noconfirm --needed pax-utils xz >/dev/null 2>&1
-get https://distfiles.gentoo.org/pub/proj/sandbox/sandbox-2.51.tar.xz "" 2>/dev/null; curl -sfL -o /tmp/sandbox.tar.xz https://distfiles.gentoo.org/pub/proj/sandbox/sandbox-2.51.tar.xz && \
+curl -sfL -o /tmp/sandbox.tar.xz https://distfiles.gentoo.org/pub/proj/sandbox/sandbox-2.51.tar.xz && \
   echo "375920faf0be83e51bbb2f04ca438bf8aa0dcf2b74f1ee1c3286362827caf07d62364fb421f9ddccc1a514618bdeee5ff6b622ac1849ee1d885a39196c3c2713  /tmp/sandbox.tar.xz" | sha512sum -c --quiet || fatal sandbox-src
 (cd /tmp && tar xf sandbox.tar.xz && cd sandbox-2.51 && ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --libdir=/usr/lib >/tmp/sandbox.log 2>&1 && make -j"$(nproc)" >>/tmp/sandbox.log 2>&1 && make install >>/tmp/sandbox.log 2>&1) || { tail -20 /tmp/sandbox.log; fatal sandbox-build; }
 sp setup --binhost >/tmp/out 2>&1; [ $? = 1 ] && grep -q "getuto is missing" /tmp/out && ok "--binhost refused without getuto" || { no binhost; cat /tmp/out; }
