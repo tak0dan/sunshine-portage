@@ -25,7 +25,9 @@ def mkroot():
 class FakeSystem:
     """Stands in for the external programs: portageq, emerge, getuto, groupadd, useradd, getent."""
     def __init__(self, root):
-        self.root, self.prefix, self.gemato, self.no_user = root, "", True, False
+        self.root, self.prefix, self.gemato, self.no_user, self.portage_uid = root, "", True, False, "250"
+        self.portage_username = "portage"
+        self.features = "userpriv collision-protect protect-owned"
         self.fail, self.missing, self.log, self.sync_creates_tree, self.emerge_rc = set(), set(), [], False, 0
         key = root + setup.KEY
         os.makedirs(os.path.dirname(key), exist_ok=True); Path(key).write_text("key\n")
@@ -41,9 +43,11 @@ class FakeSystem:
         if name in self.fail:
             rc = 1
         elif name == "portageq":
-            out = self.prefix + "\n"
+            out = (self.features if cmd[-1] == "FEATURES" else self.portage_username if cmd[-1] == "PORTAGE_USERNAME" else self.prefix) + "\n"
         elif name == "getent":
             rc = 2 if self.no_user else 0
+        elif name == "id":
+            out = self.portage_uid + "\n"
         elif name == "emerge":
             rc = self.emerge_rc
             if "--sync" in cmd and self.sync_creates_tree:
@@ -185,14 +189,44 @@ class Ownership(unittest.TestCase):
         os.remove(d + "/usr/bin/bash"); Path(d + "/usr/bin/other").touch()
         self.assertEqual(run(d).returncode, 0)
 
+
+
+class Setup(unittest.TestCase):
+    def setUp(self):
+        self.r = mkroot(); self.fake = FakeSystem(self.r); self.fake.tree(); self.env = self.fake.env()
+
     def test_setup_idempotent(self):
-        fake = FakeSystem(self.r); fake.tree(); env = fake.env()
-        for _ in range(2): self.assertEqual(setup.main(["--binhost"], env), 0)
+        for _ in range(2): self.assertEqual(setup.main(["--binhost"], self.env), 0)
         mk = Path(self.r + "/etc/portage/make.conf").read_text()
         self.assertEqual(mk.count("source /etc/portage/sunshine.conf"), 1)
-        self.assertIn("getbinpkg", Path(self.r + "/etc/portage/sunshine.conf").read_text())
+        features = Path(self.r + "/etc/portage/sunshine.conf").read_text()
+        self.assertIn("getbinpkg", features)
+        self.assertIn("userpriv", features)
         self.assertTrue(os.readlink(self.r + "/etc/portage/make.profile").endswith("23.0/systemd"))
         self.assertIn("binpackages/23.0/", Path(self.r + "/etc/portage/binrepos.conf/gentoobinhost.conf").read_text())
+
+    def test_setup_creates_portage_user_when_it_is_missing(self):
+        self.fake.no_user = True
+        self.assertEqual(setup.main([], self.env), 0)
+        self.assertIn(["groupadd", "--system", "portage"], self.fake.calls("groupadd"))
+        self.assertIn(["useradd", "--system", "--gid", "portage", "--home-dir", "/var/tmp/portage",
+                       "--shell", "/usr/bin/nologin", "portage"], self.fake.calls("useradd"))
+        self.assertIn("userpriv", Path(self.r + "/etc/portage/sunshine.conf").read_text())
+
+    def test_setup_refuses_if_the_portage_build_user_is_root(self):
+        self.fake.portage_uid = "0"
+        self.assertEqual(setup.main([], self.env), 1)
+        self.assertFalse(Path(self.r + "/etc/portage/sunshine.conf").exists())
+
+    def test_setup_refuses_if_effective_features_drop_userpriv(self):
+        self.fake.features = "collision-protect protect-owned -userpriv"
+        self.assertEqual(setup.main([], self.env), 1)
+        self.assertFalse(self.fake.calls("emerge"))
+
+    def test_setup_refuses_if_portage_username_is_root(self):
+        self.fake.portage_username = "root"
+        self.assertEqual(setup.main([], self.env), 1)
+        self.assertFalse(self.fake.calls("emerge"))
 
 
 if __name__ == "__main__":

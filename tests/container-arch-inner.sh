@@ -1,0 +1,75 @@
+#!/bin/bash
+set -u; fail=0
+ok(){ echo "PASS $1"; }; no(){ echo "FAIL $1"; fail=$((fail+1)); }
+sp(){ python /sp/bin/sunshine-portage "$@"; }
+fatal(){ echo "FAIL $1"; exit 1; }
+get(){ curl -sfL -o "/tmp/${1##*/}" "$1" && echo "$2  /tmp/${1##*/}" | sha256sum -c --quiet; }
+pacman -Syu --noconfirm --needed python python-installer python-requests rsync wget gnupg base-devel meson ninja >/dev/null 2>&1 || fatal pacman-deps
+cp -r /src /sp; cd /sp; install -D data/bashrc.sunshine /usr/share/sunshine-portage/bashrc.sunshine
+files=https://files.pythonhosted.org/packages
+get $files/py3/p/portage/portage-3.0.77-py3-none-any.whl 8e21cd1fd93ebfd713859217e17df0fd5e50872fda76bb3bd4c37eebc1e16f14 || fatal wheel
+python -m installer --destdir=/tmp/wheel /tmp/portage-3.0.77-py3-none-any.whl >/dev/null && cp -a /tmp/wheel/. / || fatal wheel-install
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "EPREFIX=/usr" /tmp/out && [ ! -e /etc/portage/sunshine.conf ] && ok "AUR-style portage (EPREFIX=/usr) is refused, nothing written" || { no prefixed; cat /tmp/out; }
+(cd /tmp/wheel && find . \( -type f -o -type l \) -print0) | (cd / && xargs -0 rm -f --)
+get https://files.pythonhosted.org/packages/d6/d3/5382c8f441015cb1346ceec43e952e8b51418c2efeb780c48241c0f212e2/portage-3.0.84.tar.gz bb0f3218bc6e75e1ffa5595388bbf1e483f32dc96f2d0995d495c0dcc1e15451 || fatal sdist
+(cd /tmp && tar xzf portage-3.0.84.tar.gz && cd portage-3.0.84 && meson setup build --prefix=/usr --sysconfdir=/etc --localstatedir=/var -Deprefix= >/tmp/meson.log 2>&1 && meson install -C build >>/tmp/meson.log 2>&1) || { tail -20 /tmp/meson.log; fatal meson; }
+[ -z "$(portageq envvar EPREFIX)" ] && ok "unprefixed portage built from the upstream sdist" || fatal eprefix
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "release key is missing" /tmp/out && ok "setup refuses without the release key" || { no "no key"; cat /tmp/out; }
+install -d /usr/share/openpgp-keys && curl -sf https://qa-reports.gentoo.org/output/service-keys.gpg -o /usr/share/openpgp-keys/gentoo-release.asc || fatal key
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "gemato is missing" /tmp/out && ok "setup refuses without gemato" || { no "no gemato"; cat /tmp/out; }
+get $files/61/10/fc08597a94a5a12bf105c51ec926e21a6ea86e93a73c5db095f7eba92401/gemato-20.15-py3-none-any.whl ccd96c572dd05e3120505d9e11c4a6cae6e8d7bb6774ff9dd9d49ba5bb05f8fc && python -m installer --destdir=/ /tmp/gemato-20.15-py3-none-any.whl >/dev/null || fatal gemato
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "gtar is missing" /tmp/out && ok "setup refuses without gtar" || { no "no gtar"; cat /tmp/out; }
+ln -s tar /usr/bin/gtar    # what the sunshine-portage package installs
+sp setup --binhost >/tmp/out 2>&1; [ $? = 1 ] && grep -q "getuto is missing" /tmp/out && ok "--binhost refused without getuto" || { no binhost; cat /tmp/out; }
+altered_packages() {
+  pacman -Qkk 2>&1 | awk '/altered files?/ && $0 !~ /, 0 altered/ { package=$1; sub(/:$/, "", package); print package }' | sort -u
+}
+altered_packages >/tmp/sunshine-qkk-before
+timeout 1500 python bin/sunshine-portage setup --sync >/tmp/out 2>&1; rc=$?; tail -4 /tmp/out
+[ $rc = 0 ] && ok "setup --sync: verified sync, profile, ownership map" || fatal "setup --sync (rc=$rc)"
+features=$(portageq envvar FEATURES)
+case " $features " in *" userpriv "*) [ "$(id -u portage)" != 0 ] && ok "root ebuilds run as the non-root portage account" || fatal "portage account is root";; *) fatal "userpriv is absent from effective Portage features";; esac
+cp /etc/portage/make.conf /tmp/make.conf.safe
+printf '\nPORTAGE_USERNAME="root"\n' >>/etc/portage/make.conf
+sp -S --needed --noconfirm tree >/tmp/out 2>&1; rc=$?
+cp /tmp/make.conf.safe /etc/portage/make.conf
+[ "$rc" != 0 ] && grep -q "PORTAGE_USERNAME is not the dedicated portage account" /tmp/out && [ ! -e /usr/bin/tree ] && ok "root PORTAGE_USERNAME override is refused before emerge" || { no "root build user override"; cat /tmp/out; }
+mkdir -p /var/db/repos/local/{profiles,metadata,app-misc/userpriv-probe}
+echo local > /var/db/repos/local/profiles/repo_name
+printf "masters = gentoo\nthin-manifests = true\n" > /var/db/repos/local/metadata/layout.conf
+cat > /var/db/repos/local/app-misc/userpriv-probe/userpriv-probe-1.ebuild <<'EBUILD'
+EAPI=8
+DESCRIPTION="Priorus userpriv boundary probe"
+SLOT="0"
+LICENSE=MIT
+KEYWORDS=amd64
+S="${WORKDIR}"
+src_compile() {
+  id -u > "${T}/builder-uid"
+  [[ $(<"${T}/builder-uid") != 0 ]] || die "ebuild phase ran as root"
+  if touch /etc/sunshine-portage-userpriv-probe; then
+    rm -f /etc/sunshine-portage-userpriv-probe
+    die "ebuild phase wrote to the host as root"
+  fi
+}
+src_install() { insinto /usr/share/sunshine-portage; doins "${T}/builder-uid"; }
+EBUILD
+grep -Fq 'id -u > "${T}/builder-uid"' "$0" || fatal 'host expanded the ebuild source before Portage ran'
+printf "[local]\nlocation = /var/db/repos/local\n" > /etc/portage/repos.conf/local.conf
+emerge --oneshot app-misc/userpriv-probe >/tmp/out 2>&1 && [ "$(cat /usr/share/sunshine-portage/builder-uid)" != 0 ] && [ ! -e /etc/sunshine-portage-userpriv-probe ] && ok "hostile ebuild cannot write to /etc and runs as an unprivileged user" || { no "userpriv boundary"; tail -40 /tmp/out; }
+timeout 2400 python bin/sunshine-portage -S --needed --noconfirm tree >/tmp/out 2>&1 && [ -x /usr/bin/tree ] && ok "emerge tree on the Arch base through -S" || { no "install tree"; tail -15 /tmp/out; head -40 /var/tmp/portage/app-text/tree-*/temp/build.log; }
+sp check | grep -q ok && ok "check: nothing owned twice" || no check
+altered_packages >/tmp/sunshine-qkk-after
+newly_altered=$(comm -13 /tmp/sunshine-qkk-before /tmp/sunshine-qkk-after)
+[ -z "$newly_altered" ] && ok "pacman -Qkk reports no newly altered packages" || { no "Qkk newly altered: $newly_altered"; }
+pacman -S --noconfirm tree >/tmp/out 2>&1; [ $? != 0 ] && grep -q "exists in filesystem" /tmp/out && ok "pacman refuses to overwrite the Portage file" || { no "pacman overwrite"; tail /tmp/out; }
+sp -R --noconfirm tree >/tmp/out 2>&1 && [ ! -e /usr/bin/tree ] && ok "-R removes" || { no "-R"; tail -20 /tmp/out; }
+# pacman changes the database (and the alpm hook did not run): the list is older, a merge that collides with nothing is still refused
+pacman -S --noconfirm tree >/dev/null 2>&1 && pacman -R --noconfirm tree >/dev/null 2>&1 || fatal "pacman tree"
+emerge --oneshot app-text/tree >/tmp/out 2>&1; [ $? != 0 ] && grep -q "after the list was made" /tmp/out && [ ! -e /usr/bin/tree ] && ok "real emerge refuses a list older than pacman (hook not run)" || { no stale; tail -30 /tmp/out; }
+pacman -S --noconfirm tree >/dev/null 2>&1 || fatal "pacman tree again"
+sp map >/dev/null || no map
+before_sum=$(sha256sum /usr/bin/tree)
+# collision-protect would also refuse an unowned file, so switch it off to prove the pacman guard by itself
+FEATURES="-collision-protect -protect-owned" emerge --oneshot app-text/tree >/tmp/out 2>&1; [ $? != 0 ] && grep -q "would overwrite files owned by pacman" /tmp/out && [ "$before_sum" = "$(sha256sum /usr/bin/tree)" ] && ok "real emerge: the guard alone protects a pacman file" || { no guard; tail -30 /tmp/out; }
+echo "FAILURES=$fail"; exit $fail

@@ -18,8 +18,12 @@ One owner per file, decided by who installed the package.
    - `/var/lib/sunshine-portage/pacman-files`: every file pacman owns, sorted;
    - `/var/lib/sunshine-portage/ownership.json`: counts and `owned_twice` (must be empty).
 4. **Guards on both sides.** pacman already refuses to overwrite files it does not own, so Portage-installed files are safe. For Portage the
-   guard is `FEATURES="collision-protect protect-owned"` plus a `pre_pkg_preinst` hook (`bashrc.sunshine`) that aborts the merge if any file
+   guard is `FEATURES="userpriv collision-protect protect-owned"` plus a `pre_pkg_preinst` hook (`bashrc.sunshine`) that aborts the merge if any file
    in the image is on the pacman list. `sunshine-portage check` re-verifies the whole system.
+   Gentoo's `sandbox` is not available on the Arch base. Setup creates a dedicated non-root `portage` account and refuses setup or package
+   merges unless effective Portage features include `userpriv`; ebuild build phases therefore cannot write to root-owned system paths.
+   Package merges still run as root, guarded by the ownership map and pre-install hook. The Arch container test includes a hostile ebuild that
+   attempts to write under `/etc` and verifies that the attempt fails.
 5. **The interpreter refuses instead of guessing**: asking Portage for a base package (`-S glibc`) or removing one (`-R glibc`) is an error that
    points to pacman; unknown names are searched in the Gentoo tree and used only when exactly one package matches (with a note).
 6. **Sync** is rsync, falling back to `emerge-webrsync` over https when the network blocks port 873. It is always signature-checked:
@@ -39,3 +43,5 @@ One owner per file, decided by who installed the package.
 - Shared `ROOT=/` means a Portage-built library can be replaced by a newer pacman one (ABI drift); `emerge @preserved-rebuild` and `-Syu`
   on both sides are the remedy. Pinning is by `package.provided` versions only.
 - Names differ between distributions: the map covers common packages; the rest is found by tree search.
+- The Gentoo `sandbox` package is not shipped for this Arch setup. `userpriv` is required and checked to keep ebuild phases non-root; system
+  installation still runs with root privileges after the ebuild has produced its image.

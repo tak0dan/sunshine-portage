@@ -535,6 +535,24 @@ def prefix_problem(env: Env) -> str | None:
     return None
 
 
+def userpriv_problem(env: Env) -> str | None:
+    """Root must not execute Portage build phases directly when its filesystem sandbox is absent."""
+    try:
+        result = env.run(["portageq", "envvar", "FEATURES"], capture_output=True, text=True)
+        account = env.run(["portageq", "envvar", "PORTAGE_USERNAME"], capture_output=True, text=True)
+        uid = env.run(["id", "-u", "portage"], capture_output=True, text=True)
+    except OSError as e:
+        return f"cannot verify Portage's unprivileged build account: {e}"
+    features = set(result.stdout.split()) if result.returncode == 0 else set()
+    if "userpriv" not in features or "-userpriv" in features:
+        return "effective Portage FEATURES does not include userpriv; refusing to run ebuild phases as root"
+    if account.returncode or account.stdout.strip() != "portage":
+        return "effective PORTAGE_USERNAME is not the dedicated portage account; refusing to run ebuild phases as root"
+    if uid.returncode or not uid.stdout.strip().isdigit() or int(uid.stdout.strip()) == 0:
+        return "the portage build account is missing or is root; refusing an unsafe Portage setup"
+    return None
+
+
 def unsafe_to_merge(cmd: list[str], env: Env) -> str | None:
     """Reason not to run a command that changes installed files on a pacman base, or None. Midra (no pacman) is not concerned."""
     if cmd[0] != "emerge" or {"--sync", "--search", "--pretend"} & set(cmd) or not os.path.isdir(env.p("/var/lib/pacman/local")):
@@ -548,4 +566,7 @@ def unsafe_to_merge(cmd: list[str], env: Env) -> str | None:
         ready = False
     if not ready:
         return "the pacman/Portage guard is not set up (run: sunshine-portage setup)"
-    return prefix_problem(env)
+    problem = prefix_problem(env)
+    if problem:
+        return problem
+    return userpriv_problem(env) if os.geteuid() == 0 else None

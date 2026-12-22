@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Every test here reproduces a way the 0.1.0 code reported success (or merged files) although something had failed."""
 import io, os, shutil, subprocess, sys, tempfile, time, types, unittest
+from unittest import mock
 from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
@@ -209,6 +210,14 @@ class Run(unittest.TestCase):
         self.guarded()
         self.assertEqual(self.run_("-S", "--noconfirm", "tree")[0], 0)
         self.assertEqual(len(self.fake.calls("emerge")), 1)
+
+    def test_root_install_refuses_when_userpriv_is_disabled(self):
+        self.guarded(); self.fake.features = "collision-protect protect-owned -userpriv"
+        with mock.patch("sunshine_portage.os.geteuid", return_value=0):
+            rc, err = self.run_("-S", "--noconfirm", "tree")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("userpriv", err)
+        self.assertEqual(self.fake.calls("emerge"), [])
 
     def test_killed_command_is_a_positive_failure_status(self):
         self.guarded(); self.fake.emerge_rc = -9
