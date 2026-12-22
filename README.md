@@ -2,7 +2,7 @@
 
 Pacman-style commands for Gentoo Portage, for the Priorus and Midra suns of SunshineOS (GPL-3.0-or-later).
 
-    sunshine-portage -Syu                  # sync the tree, upgrade @world
+    sunshine-portage -Syu                  # sync the tree, upgrade what Portage installed (@selected)
     sunshine-portage -S --needed firefox   # emerge www-client/firefox (notes explain name, USE flags)
     sunshine-portage -R tree               # emerge --depclean app-text/tree
     sunshine-portage -Ss term | -Si pkg | -Q | -Qi | -Ql | -Qo FILE | -Qe | -Qu

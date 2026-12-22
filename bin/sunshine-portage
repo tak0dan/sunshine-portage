@@ -7,7 +7,7 @@ from sunshine_portage import Env, translate, run_plan, generate, load_map, valid
 from sunshine_portage import setup as _setup  # noqa: E402
 
 HELP = """usage: sunshine-portage [-S|-R|-Q ...] | map | check | setup [--sync] [--binhost] | validate-map | --help
-  -S NAME           install (emerge)       --needed --noconfirm are honoured     -Syu   sync the tree and upgrade the world set
+  -S NAME           install (emerge)       --needed --noconfirm/--yes are honoured (without a terminal one of them is required)     -Syu   sync the tree and upgrade what Portage installed
   -Ss TERM / -Si    search / show the build plan      -R NAME  remove (emerge --depclean)
   -Q / -Qi / -Ql / -Qo / -Qe / -Qu     what Portage installed, its info, files, owner, explicit, upgrades (read from /var/db/pkg)
   --dry-run         print the commands instead of running them
@@ -40,4 +40,6 @@ if a[0] == "validate-map":
 if a[0] == "setup":
     sys.exit(_setup.main(a[1:], env))
 dry = "--dry-run" in a
+if dry:
+    env.tty = lambda: True      # nothing runs, so no confirmation is needed
 sys.exit(run_plan(translate([x for x in a if x != "--dry-run"], env), dry=dry, env=env))

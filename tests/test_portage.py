@@ -78,7 +78,7 @@ class Map(unittest.TestCase):
 
 class Translate(unittest.TestCase):
     def setUp(self):
-        self.r = mkroot(); self.env = Env(root=self.r, which=lambda n: None)
+        self.r = mkroot(); self.env = Env(root=self.r, which=lambda n: None, tty=lambda: True)
 
     def t(self, *a): return translate(list(a), self.env)
 
@@ -93,12 +93,41 @@ class Translate(unittest.TestCase):
     def test_syu_and_sy_and_su(self):
         self.assertEqual([c[:2] for c in self.t("-Syu", "--noconfirm").commands], [["emerge", "--sync"], ["emerge", "--update"]])
         self.assertEqual(self.t("-Sy").commands, [["emerge", "--sync", "--quiet"]])
-        self.assertEqual(self.t("-Su").commands[0][-1], "@world")
+        self.assertEqual(self.t("-Su").commands[0][-1], "@selected")
         self.assertTrue(self.t("-Su", "tree").error)
+
+    def test_without_a_terminal_a_change_needs_noconfirm(self):
+        env = Env(root=self.r, which=lambda n: None, tty=lambda: False)
+        p = translate(["-S", "vim"], env)
+        self.assertEqual((p.commands, p.status), ([], 2)); self.assertIn("--noconfirm", p.error)
+        for flag in ("--noconfirm", "--yes"):
+            c = translate(["-S", flag, "vim"], env).commands[0]
+            self.assertNotIn("--ask", c)
+        self.assertEqual(translate(["-R", "tree"], env).status, 2)
+        self.assertEqual(translate(["-Su"], env).status, 2)
+        # nothing that changes files needs one
+        for a in (["-Ss", "foo"], ["-Si", "vim"], ["-Sy"], ["-Q"]):
+            self.assertIsNone(translate(a, env).error, a)
+
+    def test_pacman_owned_package_is_explained_up_front(self):
+        Path(self.r, "var/lib/pacman/local/tree-2.3.2-1").mkdir(parents=True)
+        Path(self.r, "var/lib/pacman/local/tree-2.3.2-1/files").write_text("%FILES%\nusr/bin/tree\n")
+        for op in ("-S", "-R"):
+            p = self.t(op, "tree")
+            self.assertEqual((p.commands, p.status), ([], 1))
+            self.assertIn("already installed by pacman", p.error); self.assertIn("/usr/bin/tree", p.error); self.assertIn("2.3.2-1", p.error)
+        self.assertIn("pacman -Syu", self.t("-S", "tree").error)
+
+    def test_atom_supplied_by_pacman_is_refused(self):
+        Path(self.r, "etc/portage/profile").mkdir(parents=True)
+        Path(self.r, "etc/portage/profile/package.provided").write_text("# x\ndev-lang/perl-5.44.0\n")
+        for a in ("dev-lang/perl", "=dev-lang/perl-5.44.0", ">=dev-lang/perl-5:0"):
+            self.assertIn("supplied by pacman", self.t("-S", a).error, a)
+        self.assertEqual(self.t("-S", "dev-lang/go").error, None)
 
     def test_search_and_eix(self):
         self.assertEqual(self.t("-Ss", "foo").commands, [["emerge", "--search", "foo"]])
-        env = Env(root=self.r, which=lambda n: "/x" if n == "eix" else None)
+        env = Env(root=self.r, which=lambda n: "/x" if n == "eix" else None, tty=lambda: True)
         self.assertEqual(translate(["-Ss", "foo"], env).commands, [["eix", "-c", "foo"]])
 
     def test_remove_is_depclean_and_explained(self):
@@ -135,7 +164,7 @@ class Translate(unittest.TestCase):
 
 class Queries(unittest.TestCase):
     def setUp(self):
-        self.r = mkroot(); self.env = Env(root=self.r, which=lambda n: None)
+        self.r = mkroot(); self.env = Env(root=self.r, which=lambda n: None, tty=lambda: True)
 
     def t(self, *a): return translate(list(a), self.env)
 
@@ -169,6 +198,23 @@ class Ownership(unittest.TestCase):
         lst = Path(self.r + "/var/lib/sunshine-portage/pacman-files").read_text().split("\n")
         self.assertIn("/usr/bin/bash", lst); self.assertEqual(lst[:-1], sorted(lst[:-1])); self.assertNotIn("/usr/", lst)
         self.assertIn("sys-libs/glibc-2.40", Path(self.r + "/etc/portage/profile/package.provided").read_text())
+
+    def test_everything_pacman_installed_that_gentoo_has_is_provided(self):
+        """Without this Portage plans to rebuild perl, curl, rsync and portage itself for a one-package install."""
+        def w(path, text=""):
+            q = Path(self.r, path.lstrip("/")); q.parent.mkdir(parents=True, exist_ok=True); q.write_text(text)
+        for n, v in (("perl", "5.44.0-1"), ("python-requests", "2.32.0-2"), ("perl-uri", "5.30-1"), ("ambig", "1-1"),
+                     ("nowhere", "1-1"), ("curl", "8.5.0-1"), ("gcc-libs", "15.1.0-1"), ("gcc", "15.2.0-1")):
+            w(f"/var/lib/pacman/local/{n}-{v}/files", f"%FILES%\nusr/bin/{n}\n")
+        w("/var/db/repos/gentoo/dev-lang/perl/x"); w("/var/db/repos/gentoo/dev-python/requests/x"); w("/var/db/repos/gentoo/dev-perl/URI/x")
+        w("/var/db/repos/gentoo/dev-perl/uri/x")
+        w("/var/db/repos/gentoo/app-misc/ambig/x"); w("/var/db/repos/gentoo/dev-misc/ambig/x")
+        w("/var/db/repos/gentoo/net-misc/curl/x")
+        got = sp.generate(self.env)["provided"]
+        for want in ("dev-lang/perl-5.44.0", "dev-python/requests-2.32.0", "dev-perl/uri-5.30", "net-misc/curl-8.5.0", "sys-devel/gcc-15.2.0"):
+            self.assertIn(want, got)
+        self.assertFalse([x for x in got if "ambig" in x or "nowhere" in x])
+        self.assertEqual(len([x for x in got if x.startswith("sys-devel/gcc-")]), 1)     # gcc and gcc-libs are one Gentoo package
 
     def test_detects_double_ownership(self):
         with open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a") as f: f.write("obj /usr/bin/bash abc 1\n")

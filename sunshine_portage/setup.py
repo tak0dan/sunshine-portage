@@ -133,6 +133,12 @@ def _setup(args: list[str], env: Env) -> int:
         raise SetupError(f"{len(s['owned_twice'])} files are owned by both pacman and Portage, e.g. {s['owned_twice'][0]}")
     if "--sync" in args and env.run(["emerge", "--sync", "--quiet"], timeout=SYNC_TIMEOUT).returncode:
         raise SetupError("the Gentoo tree sync failed")
+    if "--sync" in args:
+        # Mapping pacman's packages to Gentoo's needs the tree, so the first generate (before any tree) was only partial.
+        s = generate(env)
+        print(f"ownership map after the sync: {len(s['provided'])} packages provided to Portage")
+        if s["owned_twice"]:
+            raise SetupError(f"{len(s['owned_twice'])} files are owned by both pacman and Portage, e.g. {s['owned_twice'][0]}")
     prof = pick_profile(env) if os.path.isfile(env.p(env.tree + "/profiles/repo_name")) else None
     if not prof:
         if "--sync" in args:

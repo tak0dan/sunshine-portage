@@ -72,6 +72,7 @@ class Env:
     which: callable = shutil.which
     run: callable = subprocess.run
     has_gemato: callable = lambda: importlib.util.find_spec("gemato") is not None
+    tty: callable = lambda: sys.stdin.isatty() and sys.stdout.isatty()   # may Portage ask a question?
 
     def p(self, path: str) -> str:
         return os.path.join(self.root, path.lstrip("/")) if self.root else path
@@ -105,15 +106,72 @@ def pacman_owned_names(env: Env) -> set[str]:
     return {re.sub(r"-[^-]+-[^-]+$", "", n) for n in os.listdir(d)} if os.path.isdir(d) else set()
 
 
-def resolve(name: str, m: dict, env: Env) -> tuple[str | None, list[str], str | None]:
+def pacman_installed(env: Env) -> dict[str, str]:
+    """name -> 'ver-rel' of everything pacman has installed."""
+    d = env.p("/var/lib/pacman/local")
+    out: dict[str, str] = {}
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        mm = re.match(r"^(.*)-([^-]+-[^-]+)$", n)
+        if mm and os.path.isdir(os.path.join(d, n)):
+            out[mm.group(1)] = mm.group(2)
+    return out
+
+
+def provided_atoms(env: Env) -> set[str]:
+    """category/name of everything in the generated package.provided."""
+    out: set[str] = set()
+    try:
+        with open(env.p("/etc/portage/profile/package.provided")) as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    mm = re.match(r"^(.*?)-\d", line)
+                    out.add(mm.group(1) if mm else line)
+    except OSError:
+        pass
+    return out
+
+
+def pacman_owner_of(path: str, env: Env) -> str | None:
+    d = env.p("/var/lib/pacman/local")
+    rel = path.lstrip("/")
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        try:
+            with open(os.path.join(d, n, "files")) as f:
+                if rel in f.read().split("\n"):
+                    return n
+        except OSError:
+            continue
+    return None
+
+
+def pacman_owned_message(name: str, how: str, env: Env, ver: str | None = None) -> str:
+    ver = ver or pacman_installed(env).get(name, "")
+    owner = pacman_owner_of("usr/bin/" + name, env)
+    detail = f" and owns /usr/bin/{name}" if owner else ""
+    return (f"{name} {ver} is already installed by pacman{detail}; Portage must not touch files pacman owns, so nothing was done. "
+            f"{how}")
+
+
+def resolve(name: str, m: dict, env: Env, op: str = "S") -> tuple[str | None, list[str], str | None]:
     """(atom, notes, error). Order: explicit category/name, the map, a unique same-named package in the Gentoo tree."""
     notes: list[str] = []
     if "/" in name:
         if not re.match(r"^[<>=~!]*" + ATOM_RE.pattern[1:].rstrip("$") + r"[-0-9A-Za-z._*:]*$", name):
             return None, notes, f"{name}: not a valid Portage atom"
+        bare = re.sub(r"^[<>=~!]*", "", name).split(":")[0]
+        bare = re.sub(r"-\d[-0-9A-Za-z._*]*$", "", bare)
+        if bare in provided_atoms(env) and op != "Q":
+            return None, notes, (f"{name} is supplied by pacman (it is in package.provided); Portage must not touch it. "
+                                 f"Use pacman for {bare.split('/')[1]}")
         return name, notes, None
     if not NAME_RE.match(name):
         return None, notes, f"{name}: not a valid package name"
+    inst = pacman_installed(env)
+    if name in inst:
+        how = {"S": f"To update it use pacman -Syu; to remove it use pacman -R {name}.",
+               "R": f"To remove it use: pacman -R {name}", "Q": f"Query it with: pacman -Qi {name}"}[op]
+        return None, notes, pacman_owned_message(name, how, env, inst[name])
     if name in m.get("provided", {}):
         return None, notes, (f"{name} belongs to the Arch base and is managed by pacman (Portage sees it as {m['provided'][name]}). "
                              f"Use: pacman -S {name}")
@@ -144,7 +202,7 @@ def glob_tree(name: str, env: Env):
 
 # ---------------------------------------------------------------- pacman argument parsing
 SHORT_OPS = "SRQFDTUV"
-LONG = {"sync": "S", "remove": "R", "query": "Q", "needed": "needed", "noconfirm": "noconfirm", "refresh": "y", "sysupgrade": "u",
+LONG = {"yes": "noconfirm", "sync": "S", "remove": "R", "query": "Q", "needed": "needed", "noconfirm": "noconfirm", "refresh": "y", "sysupgrade": "u",
         "search": "s", "info": "i", "list": "l", "owns": "o", "explicit": "e", "upgrades": "u", "quiet": "q", "recursive": "s",
         "nosave": "n", "clean": "c", "dry-run": "dry", "color": None}
 
@@ -186,8 +244,18 @@ def translate(argv: list[str], env: Env | None = None) -> Plan:
     if bad:
         plan.error, plan.status = "package map invalid: " + bad[0], 2
         return plan
-    ask = [] if fl.get("noconfirm") else ["--ask"]
     n = plan.notes.append
+    changes = op == "R" or (op == "S" and not (fl.get("s") or fl.get("i") or fl.get("c") or (fl.get("y") and not targets and not fl.get("u"))))
+    if fl.get("noconfirm"):
+        ask = []
+    elif env.tty():
+        ask = ["--ask"]
+    elif changes:
+        plan.error, plan.status = ("there is no terminal to ask for confirmation on; nothing was done. "
+                                   "Add --noconfirm (or --yes) to run it without asking"), 2
+        return plan
+    else:
+        ask = []
     if op == "S":
         return _sync_op(plan, fl, targets, m, env, ask)
     if op == "R":
@@ -196,7 +264,7 @@ def translate(argv: list[str], env: Env | None = None) -> Plan:
             return plan
         atoms = []
         for t in targets:
-            a, notes, e = resolve(t, m, env)
+            a, notes, e = resolve(t, m, env, "R")
             plan.notes += notes
             if e:
                 plan.error, plan.status = e, 1
@@ -251,8 +319,9 @@ def _sync_op(plan, fl, targets, m, env, ask):
         if targets:
             plan.error, plan.status = "-Su takes no package names; use -S NAME to install or -Syu to upgrade everything", 2
             return plan
-        plan.commands.append(["emerge", *ask, "--update", "--deep", "--newuse", "--with-bdeps=y", "@world"])
-        n("-Su upgrades the world set (what you installed plus dependencies) and rebuilds packages whose USE flags changed")
+        plan.commands.append(["emerge", *ask, "--update", "--deep", "--newuse", "--with-bdeps=y", "@selected"])
+        n("-Su upgrades what you installed with Portage plus its dependencies (@selected, not Gentoo's @system, which pacman owns) "
+          "and rebuilds packages whose USE flags changed")
         return plan
     if not targets:
         plan.error, plan.status = "no targets given", 2
@@ -281,7 +350,7 @@ def _query_op(plan, fl, targets, m, env):
     n = plan.notes.append
     pkgs = [(c, pv, d) for c, pv, d in vdb(env)]
     if fl.get("u"):
-        plan.commands.append(["emerge", "--pretend", "--update", "--deep", "--newuse", "@world"])
+        plan.commands.append(["emerge", "--pretend", "--update", "--deep", "--newuse", "@selected"])
         return plan
     if fl.get("o"):
         if not targets:
@@ -299,7 +368,7 @@ def _query_op(plan, fl, targets, m, env):
     if fl.get("l"):
         out, found = [], False
         for t in targets:
-            a, notes, e = resolve(t, m, env)
+            a, notes, e = resolve(t, m, env, "Q")
             if e:
                 plan.error, plan.status = e, 1
                 return plan
@@ -315,7 +384,7 @@ def _query_op(plan, fl, targets, m, env):
     if fl.get("i"):
         out = []
         for t in targets:
-            a, notes, e = resolve(t, m, env)
+            a, notes, e = resolve(t, m, env, "Q")
             if e:
                 plan.error, plan.status = e, 1
                 return plan
@@ -337,7 +406,7 @@ def _query_op(plan, fl, targets, m, env):
             w = set()
         sel = [x for x in pkgs if f"{x[0]}/{_split_pv(x[1])[0]}" in w]
     if targets:
-        sel = [x for x in sel if any(matches(resolve(t, m, env)[0] or t, x[0], x[1]) or t in x[1] for t in targets)]
+        sel = [x for x in sel if any(matches(resolve(t, m, env, "Q")[0] or t, x[0], x[1]) or t in x[1] for t in targets)]
         if not sel:
             plan.status = 1
     plan.output = "\n".join(f"{_split_pv(pv)[0]} {_split_pv(pv)[1]}" if not fl.get("q") else _split_pv(pv)[0] for c, pv, d in sel)
@@ -455,6 +524,26 @@ def portage_files(env: Env) -> dict[str, str]:
     return out
 
 
+PREFIXES = (("python-", "dev-python/"), ("perl-", "dev-perl/"), ("ruby-", "dev-ruby/"))
+
+
+def provided_atom(arch: str, m: dict, env: Env) -> str | None:
+    """The Gentoo package that an installed Arch package stands in for, or None when there is no certain match.
+    Curated map first, then an installable-map entry, then a name that is unique in the Gentoo tree (python-foo -> dev-python/foo).
+    Portage must see these as installed, otherwise it plans to rebuild the whole base underneath pacman."""
+    if arch in m["provided"]:
+        return m["provided"][arch]
+    if arch in m["entries"]:
+        return m["entries"][arch]["atom"]
+    hits = sorted(glob_tree(arch, env))
+    if len(hits) == 1:
+        return hits[0]
+    for pre, cat in PREFIXES:
+        if arch.startswith(pre) and os.path.isdir(env.p(f"{env.tree}/{cat}{arch[len(pre):]}")):
+            return cat + arch[len(pre):]
+    return None
+
+
 def generate(env: Env, m: dict | None = None) -> dict:
     """Write package.provided (what pacman supplies, so Portage never rebuilds it) and the sorted list of pacman-owned files used by the
     Portage preinst guard. Returns the ownership summary, including any file owned twice (must be empty)."""
@@ -464,17 +553,18 @@ def generate(env: Env, m: dict | None = None) -> dict:
     if os.path.lexists(listing):
         os.remove(listing)
     m = m or load_map(env.map_path)
-    pv_by = {}
-    d = env.p("/var/lib/pacman/local")
-    if os.path.isdir(d):
-        for n in os.listdir(d):
-            name, ver = re.match(r"^(.*)-([^-]+-[^-]+)$", n).groups() if re.match(r"^(.*)-([^-]+-[^-]+)$", n) else (n, "")
-            pv_by[name] = ver
-    prov, skipped = [], []
-    for arch, atom in sorted(m["provided"].items()):
-        if arch in pv_by:
-            v = gentoo_version(pv_by[arch])
-            (prov if v else skipped).append(f"{atom}-{v}" if v else arch)
+    pv_by = pacman_installed(env)
+    prov, skipped, atoms_seen = [], [], set()
+    for arch in sorted(pv_by):
+        atom = provided_atom(arch, m, env)
+        if not atom or atom in atoms_seen:
+            continue
+        v = gentoo_version(pv_by[arch])
+        if v:
+            atoms_seen.add(atom)
+            prov.append(f"{atom}-{v}")
+        else:
+            skipped.append(arch)
     pf = sorted(pacman_files(env))
     os.makedirs(state, exist_ok=True)
     os.makedirs(env.p("/etc/portage/profile"), exist_ok=True)
