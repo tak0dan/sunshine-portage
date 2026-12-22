@@ -1,6 +1,6 @@
 # Maintainer: tak0dan <200241398+tak0dan@users.noreply.github.com>
 pkgname=sunshine-portage
-pkgver=0.2.1
+pkgver=0.2.2
 pkgrel=1
 pkgdesc='Pacman-style commands for Gentoo Portage on an Arch base, with a generated pacman/Portage ownership map'
 arch=('any')

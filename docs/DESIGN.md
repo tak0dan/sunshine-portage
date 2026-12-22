@@ -26,7 +26,8 @@ One owner per file, decided by who installed the package.
    attempts to write under `/etc` and verifies that the attempt fails.
 5. **The interpreter refuses instead of guessing**: asking Portage for a base package (`-S glibc`) or removing one (`-R glibc`) is an error that
    points to pacman; unknown names are searched in the Gentoo tree and used only when exactly one package matches (with a note).
-6. **Sync** is rsync, falling back to `emerge-webrsync` over https when the network blocks port 873. It is always signature-checked:
+6. **Sync** is rsync, falling back to Gentoo's `emerge-webrsync` snapshot when the network blocks port 873. The mirror may transfer the
+   snapshot over HTTP; Portage verifies its OpenPGP signature with the Gentoo release key before trusting it:
    without the Gentoo release key or `gemato`, `setup` refuses. An optional **binary host** (`getbinpkg`, `x86-64` or `x86-64-v3` chosen
    from the CPU) is configured only when `getuto` succeeds, and signatures are then required (`binpkg-request-signature`).
 7. The profile is the highest `default/linux/amd64/NN.N/systemd`.

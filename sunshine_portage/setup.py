@@ -29,7 +29,7 @@ def cpu_level(cpuinfo: str = "/proc/cpuinfo") -> str:
 
 
 def rsync_reachable(host: str = "rsync.gentoo.org", port: int = 873, timeout: float = 6.0) -> bool:
-    """Many networks block rsync's port; then the tree comes over https (emerge-webrsync) instead."""
+    """Many networks block rsync; use Gentoo's signed snapshot as a fallback."""
     try:
         socket.create_connection((host, port), timeout).close()
         return True
