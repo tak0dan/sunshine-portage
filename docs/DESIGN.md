@@ -11,7 +11,7 @@
 ## Decision
 One owner per file, decided by who installed the package.
 1. **pacman owns the base**: kernel, boot loader, firmware, drivers, systemd, glibc, toolchain, desktop session, and everything installed
-   by the installer's Apps page. The list of base packages that have a Gentoo twin is `provided` in `atoms.json`.
+   by the installer's Apps page. The curated list of base packages that have a Gentoo twin is `provided` in `atoms.json`; `sunshine-portage map` extends it with every installed pacman package (or package it `provides`) whose name is unique in the Gentoo tree, plus `python-x`/`perl-x`/`ruby-x` -> `dev-python/x` etc.
 2. **Portage owns everything installed afterwards through `sunshine-portage -S`.**
 3. **The map is generated, never hand-edited** (`sunshine-portage map`, run after every pacman transaction by an alpm hook):
    - `/etc/portage/profile/package.provided`: the pacman base as Gentoo `category/name-version`, so Portage never rebuilds glibc or gcc;
