@@ -542,6 +542,9 @@ def portage_files(env: Env) -> dict[str, str]:
     return out
 
 
+# app-alternatives/X only exist to point /usr/bin/X at a backend. When pacman already owns /usr/bin/X the alternative is satisfied,
+# and letting Portage "install" it collides with the file.
+ALTERNATIVES = ("awk", "bc", "bzip2", "cpio", "gpg", "gzip", "lex", "ninja", "sh", "tar", "yacc")
 PREFIXES = (("python-", "dev-python/"), ("perl-", "dev-perl/"), ("ruby-", "dev-ruby/"))
 
 
@@ -584,13 +587,17 @@ def generate(env: Env, m: dict | None = None) -> dict:
             prov.append(f"{atom}-{v}")
         else:
             skipped.append(arch)
+    pf_set = pacman_files(env)
+    for alt in ALTERNATIVES:
+        if f"/usr/bin/{alt}" in pf_set:
+            prov.append(f"app-alternatives/{alt}-0")
     for f, atom in (("/etc/group", "acct-group/portage-0"), ("/etc/passwd", "acct-user/portage-0")):
         try:      # sunshine-portage setup creates the build account itself; Gentoo's acct-* packages must not try to redo it
             if any(l.startswith("portage:") for l in open(env.p(f))):
                 prov.append(atom)
         except OSError:
             pass
-    pf = sorted(pacman_files(env))
+    pf = sorted(pf_set)
     os.makedirs(state, exist_ok=True)
     os.makedirs(env.p("/etc/portage/profile"), exist_ok=True)
     with open(env.p("/etc/portage/profile/package.provided"), "w") as f:

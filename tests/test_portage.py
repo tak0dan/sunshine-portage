@@ -216,6 +216,14 @@ class Ownership(unittest.TestCase):
         self.assertFalse([x for x in got if "ambig" in x or "nowhere" in x])
         self.assertEqual(len([x for x in got if x.startswith("sys-devel/gcc-")]), 1)     # gcc and gcc-libs are one Gentoo package
 
+    def test_alternatives_pacman_already_satisfies_are_provided(self):
+        got = sp.generate(self.env)["provided"]
+        self.assertFalse([x for x in got if "app-alternatives" in x])     # nothing in this root owns /usr/bin/lex
+        q = Path(self.r, "var/lib/pacman/local/flex-2.6.4-1"); q.mkdir(parents=True)
+        (q / "files").write_text("%FILES%\nusr/bin/flex\nusr/bin/lex\n")
+        got = sp.generate(self.env)["provided"]
+        self.assertIn("app-alternatives/lex-0", got); self.assertNotIn("app-alternatives/yacc-0", got)
+
     def test_build_account_is_provided(self):
         Path(self.r, "etc").mkdir(exist_ok=True)
         Path(self.r, "etc/group").write_text("root:x:0:\nportage:x:250:\n"); Path(self.r, "etc/passwd").write_text("portage:x:250:250::/:/x\n")

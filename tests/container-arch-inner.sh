@@ -53,10 +53,7 @@ S="${WORKDIR}"
 src_compile() {
   id -u > "${T}/builder-uid"
   [[ $(<"${T}/builder-uid") != 0 ]] || die "ebuild phase ran as root"
-  if touch /etc/sunshine-portage-userpriv-probe; then
-    rm -f /etc/sunshine-portage-userpriv-probe
-    die "ebuild phase wrote to the host as root"
-  fi
+  [[ -w /etc ]] && die "ebuild phase can write to /etc"
 }
 src_install() { insinto /usr/share/sunshine-portage; doins "${T}/builder-uid"; }
 EBUILD
@@ -77,13 +74,15 @@ pacman -S --noconfirm tree >/dev/null 2>&1 || fatal "pacman tree again"
 sp map >/dev/null || no map
 before_sum=$(sha256sum /usr/bin/tree)
 # collision-protect would also refuse an unowned file, so switch it off to prove the pacman guard by itself
+mv /etc/portage/profile/package.provided /tmp/provided.off     # Portage would refuse tree first: it is provided now
 FEATURES="-collision-protect -protect-owned" emerge --oneshot app-text/tree >/tmp/out 2>&1; [ $? != 0 ] && grep -q "would overwrite files owned by pacman" /tmp/out && [ "$before_sum" = "$(sha256sum /usr/bin/tree)" ] && ok "real emerge: the guard alone protects a pacman file" || { no guard; tail -30 /tmp/out; }
+mv /tmp/provided.off /etc/portage/profile/package.provided
 
 # ---- Priorus stable checks: a non-leaf package, update, removal, the sandbox, the interface ----
 pacman -R --noconfirm tree >/dev/null 2>&1; sp map >/dev/null
-chown root:portage /var/log/sandbox; chmod 0770 /var/log/sandbox
+install -d -m 0770 -g portage /var/log/sandbox     # what gentoo-sandbox plus setup do
 altered_packages >/tmp/sunshine-qkk-before2
-grep -q "sys-apps/sandbox" /etc/portage/profile/package.provided && ok "the Arch-installed sandbox is provided to Portage" || no "sandbox provided"
+grep -q "app-alternatives/lex" /etc/portage/profile/package.provided && ok "alternatives that pacman already satisfies are provided" || no "alternatives provided"
 n=$(wc -l < /etc/portage/profile/package.provided); [ "$n" -gt 60 ] && ok "package.provided covers the Arch base ($n entries)" || no "provided too small: $n"
 python bin/sunshine-portage -S cowsay </dev/null >/tmp/out 2>&1; [ $? = 2 ] && grep -q "no terminal" /tmp/out && ok "-S without a terminal and without --noconfirm is refused with a clear message" || { no "tty refusal"; cat /tmp/out; }
 plan=$(python bin/sunshine-portage -S --yes --dry-run jq 2>/dev/null | sed "s/^emerge --verbose //"); cnt=$(emerge -pv $plan 2>&1 | grep -c '^\[ebuild')
