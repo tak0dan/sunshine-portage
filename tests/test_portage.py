@@ -224,6 +224,14 @@ class Ownership(unittest.TestCase):
         got = sp.generate(self.env)["provided"]
         self.assertIn("app-alternatives/lex-0", got); self.assertNotIn("app-alternatives/yacc-0", got)
 
+    def test_autotools_versions_are_named_for_the_eclass(self):
+        for n, v in (("automake", "1:1.18.1-2"), ("autoconf", "2.72-1")):
+            q = Path(self.r, f"var/lib/pacman/local/{n}-{v.split(':')[-1]}"); q.mkdir(parents=True)
+            (q / "files").write_text(f"%FILES%\nusr/bin/{n}\n")
+        sp.generate(self.env)
+        self.assertEqual(Path(self.r, "etc/portage/sunshine-provided.conf").read_text().split("\n")[1:3],
+                         ['WANT_AUTOMAKE="1.18"', 'WANT_AUTOCONF="2.72"'])
+
     def test_build_account_is_provided(self):
         Path(self.r, "etc").mkdir(exist_ok=True)
         Path(self.r, "etc/group").write_text("root:x:0:\nportage:x:250:\n"); Path(self.r, "etc/passwd").write_text("portage:x:250:250::/:/x\n")
