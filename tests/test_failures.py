@@ -116,6 +116,11 @@ class Setup(unittest.TestCase):
         self.fake.missing.add("gtar")     # Portage unpacks with `gtar`, the name Gentoo gives GNU tar; Arch only has `tar`
         self.assertEqual(self.run_setup("--sync"), 1)
 
+    def test_missing_sandbox_is_refused_not_silently_unsandboxed(self):
+        self.fake.missing.add("sandbox")  # Portage then prints "Problem with sandbox binary. Disabling" and builds unconfined
+        self.assertEqual(self.run_setup("--sync"), 1)
+        self.assertFalse(self.conf("repos.conf/gentoo.conf"))
+
     def test_broken_portageq_is_refused(self):
         self.fake.fail.add("portageq")
         self.assertNotEqual(self.run_setup(), 0)

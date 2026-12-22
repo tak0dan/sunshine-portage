@@ -216,6 +216,21 @@ class Ownership(unittest.TestCase):
         self.assertFalse([x for x in got if "ambig" in x or "nowhere" in x])
         self.assertEqual(len([x for x in got if x.startswith("sys-devel/gcc-")]), 1)     # gcc and gcc-libs are one Gentoo package
 
+    def test_build_account_is_provided(self):
+        Path(self.r, "etc").mkdir(exist_ok=True)
+        Path(self.r, "etc/group").write_text("root:x:0:\nportage:x:250:\n"); Path(self.r, "etc/passwd").write_text("portage:x:250:250::/:/x\n")
+        got = sp.generate(self.env)["provided"]
+        self.assertIn("acct-group/portage-0", got); self.assertIn("acct-user/portage-0", got)
+
+    def test_a_package_that_provides_another_name_counts(self):
+        q = Path(self.r, "var/lib/pacman/local/gentoo-sandbox-2.51-1"); q.mkdir(parents=True)
+        (q / "files").write_text("%FILES%\nusr/bin/sandbox\n")
+        (q / "desc").write_text("%NAME%\ngentoo-sandbox\n\n%PROVIDES%\nsandbox=2.51\nlibsandbox.so=1-64\n\n%DEPENDS%\nglibc\n")
+        Path(self.r, "var/db/repos/gentoo/sys-apps/sandbox").mkdir(parents=True)
+        Path(self.r, "var/db/repos/gentoo/sys-apps/sandbox/x").write_text("")
+        got = sp.generate(self.env)["provided"]
+        self.assertIn("sys-apps/sandbox-2.51", got); self.assertFalse([x for x in got if ".so" in x])
+
     def test_detects_double_ownership(self):
         with open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a") as f: f.write("obj /usr/bin/bash abc 1\n")
         self.assertEqual(sp.generate(self.env)["owned_twice"], ["/usr/bin/bash"])

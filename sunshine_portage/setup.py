@@ -102,9 +102,14 @@ def _setup(args: list[str], env: Env) -> int:
         raise SetupError("wget is missing; Portage could not download any source")
     if not env.which("gtar"):
         raise SetupError("gtar is missing (Portage unpacks with it; on Arch it is a link to tar)")
+    if not env.which("sandbox"):
+        raise SetupError("sandbox is missing (install gentoo-sandbox); without it Portage runs every build unsandboxed")
     if binhost and not env.which("getuto"):
         raise SetupError("getuto is missing; binary packages could not be signature-checked (omit --binhost to build from source)")
     ensure_user(env)
+    if os.path.isdir(env.p("/var/log/sandbox")):          # gentoo-sandbox is installed: its log directory belongs to the portage group
+        env.run(["chown", "root:portage", "/var/log/sandbox"])
+        os.chmod(env.p("/var/log/sandbox"), 0o770)
     webrsync = "--webrsync" in args or not (env.root or "--rsync" in args or rsync_reachable())
     sync = (f"sync-type = webrsync\nsync-uri = https://distfiles.gentoo.org/snapshots\n" if webrsync
             else f"sync-type = rsync\nsync-uri = {RSYNC_URI}\n")

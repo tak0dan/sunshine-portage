@@ -117,6 +117,24 @@ def pacman_installed(env: Env) -> dict[str, str]:
     return out
 
 
+def pacman_provides(env: Env) -> dict[str, str]:
+    """Names that installed packages provide (gentoo-sandbox provides sandbox) -> version."""
+    d = env.p("/var/lib/pacman/local")
+    out: dict[str, str] = {}
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        try:
+            with open(os.path.join(d, n, "desc")) as f:
+                text = f.read()
+        except OSError:
+            continue
+        mm = re.search(r"^%PROVIDES%\n((?:.+\n)*)", text, re.M)
+        for line in mm.group(1).split("\n") if mm else []:
+            name, _, ver = line.strip().partition("=")
+            if name and not re.search(r"\.so(\.|$)", name):     # soname provides are not package names
+                out.setdefault(name, ver or re.match(r"^.*?-([^-]+-[^-]+)$", n).group(1))
+    return out
+
+
 def provided_atoms(env: Env) -> set[str]:
     """category/name of everything in the generated package.provided."""
     out: set[str] = set()
@@ -553,7 +571,8 @@ def generate(env: Env, m: dict | None = None) -> dict:
     if os.path.lexists(listing):
         os.remove(listing)
     m = m or load_map(env.map_path)
-    pv_by = pacman_installed(env)
+    pv_by = dict(pacman_provides(env))
+    pv_by.update(pacman_installed(env))          # a package's own name beats something else providing it
     prov, skipped, atoms_seen = [], [], set()
     for arch in sorted(pv_by):
         atom = provided_atom(arch, m, env)
@@ -565,6 +584,12 @@ def generate(env: Env, m: dict | None = None) -> dict:
             prov.append(f"{atom}-{v}")
         else:
             skipped.append(arch)
+    for f, atom in (("/etc/group", "acct-group/portage-0"), ("/etc/passwd", "acct-user/portage-0")):
+        try:      # sunshine-portage setup creates the build account itself; Gentoo's acct-* packages must not try to redo it
+            if any(l.startswith("portage:") for l in open(env.p(f))):
+                prov.append(atom)
+        except OSError:
+            pass
     pf = sorted(pacman_files(env))
     os.makedirs(state, exist_ok=True)
     os.makedirs(env.p("/etc/portage/profile"), exist_ok=True)

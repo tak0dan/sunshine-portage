@@ -20,6 +20,12 @@ sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "gemato is missing" /tmp/out && o
 get $files/61/10/fc08597a94a5a12bf105c51ec926e21a6ea86e93a73c5db095f7eba92401/gemato-20.15-py3-none-any.whl ccd96c572dd05e3120505d9e11c4a6cae6e8d7bb6774ff9dd9d49ba5bb05f8fc && python -m installer --destdir=/ /tmp/gemato-20.15-py3-none-any.whl >/dev/null || fatal gemato
 sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "gtar is missing" /tmp/out && ok "setup refuses without gtar" || { no "no gtar"; cat /tmp/out; }
 ln -s tar /usr/bin/gtar    # what the sunshine-portage package installs
+sp setup >/tmp/out 2>&1; [ $? = 1 ] && grep -q "sandbox is missing" /tmp/out && ok "setup refuses without sandbox (builds would be unconfined)" || { no "no sandbox"; cat /tmp/out; }
+# what the gentoo-sandbox package builds: the upstream release tarball, 64-bit, into /usr
+pacman -S --noconfirm --needed pax-utils xz >/dev/null 2>&1
+get https://distfiles.gentoo.org/pub/proj/sandbox/sandbox-2.51.tar.xz "" 2>/dev/null; curl -sfL -o /tmp/sandbox.tar.xz https://distfiles.gentoo.org/pub/proj/sandbox/sandbox-2.51.tar.xz && \
+  echo "375920faf0be83e51bbb2f04ca438bf8aa0dcf2b74f1ee1c3286362827caf07d62364fb421f9ddccc1a514618bdeee5ff6b622ac1849ee1d885a39196c3c2713  /tmp/sandbox.tar.xz" | sha512sum -c --quiet || fatal sandbox-src
+(cd /tmp && tar xf sandbox.tar.xz && cd sandbox-2.51 && ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --libdir=/usr/lib >/tmp/sandbox.log 2>&1 && make -j"$(nproc)" >>/tmp/sandbox.log 2>&1 && make install >>/tmp/sandbox.log 2>&1) || { tail -20 /tmp/sandbox.log; fatal sandbox-build; }
 sp setup --binhost >/tmp/out 2>&1; [ $? = 1 ] && grep -q "getuto is missing" /tmp/out && ok "--binhost refused without getuto" || { no binhost; cat /tmp/out; }
 altered_packages() {
   pacman -Qkk 2>&1 | awk '/altered files?/ && $0 !~ /, 0 altered/ { package=$1; sub(/:$/, "", package); print package }' | sort -u
@@ -72,4 +78,42 @@ sp map >/dev/null || no map
 before_sum=$(sha256sum /usr/bin/tree)
 # collision-protect would also refuse an unowned file, so switch it off to prove the pacman guard by itself
 FEATURES="-collision-protect -protect-owned" emerge --oneshot app-text/tree >/tmp/out 2>&1; [ $? != 0 ] && grep -q "would overwrite files owned by pacman" /tmp/out && [ "$before_sum" = "$(sha256sum /usr/bin/tree)" ] && ok "real emerge: the guard alone protects a pacman file" || { no guard; tail -30 /tmp/out; }
+
+# ---- Priorus stable checks: a non-leaf package, update, removal, the sandbox, the interface ----
+pacman -R --noconfirm tree >/dev/null 2>&1; sp map >/dev/null
+chown root:portage /var/log/sandbox; chmod 0770 /var/log/sandbox
+altered_packages >/tmp/sunshine-qkk-before2
+grep -q "sys-apps/sandbox" /etc/portage/profile/package.provided && ok "the Arch-installed sandbox is provided to Portage" || no "sandbox provided"
+n=$(wc -l < /etc/portage/profile/package.provided); [ "$n" -gt 60 ] && ok "package.provided covers the Arch base ($n entries)" || no "provided too small: $n"
+python bin/sunshine-portage -S cowsay </dev/null >/tmp/out 2>&1; [ $? = 2 ] && grep -q "no terminal" /tmp/out && ok "-S without a terminal and without --noconfirm is refused with a clear message" || { no "tty refusal"; cat /tmp/out; }
+plan=$(python bin/sunshine-portage -S --yes --dry-run jq 2>/dev/null | sed "s/^emerge --verbose //"); cnt=$(emerge -pv $plan 2>&1 | grep -c '^\[ebuild')
+[ "$cnt" -le 12 ] && ok "non-leaf jq plans $cnt packages, not the base ($cnt <= 12)" || { no "jq plan $cnt"; emerge -pv $plan 2>&1 | tail -30; }
+FEATURES="-ipc-sandbox -network-sandbox -pid-sandbox" timeout 2400 python bin/sunshine-portage -S --yes jq >/tmp/out 2>&1; rc=$?
+[ $rc = 0 ] && ! grep -q "Problem with sandbox" /tmp/out && [ -x /usr/bin/jq ] && echo '{"a":1}' | jq .a | grep -q 1 && ok "-S jq (non-leaf, builds oniguruma too) works under the sandbox" || { no "-S jq rc=$rc"; tail -30 /tmp/out; }
+FEATURES="-ipc-sandbox -network-sandbox -pid-sandbox" timeout 2400 python bin/sunshine-portage -S --yes cowsay >/tmp/out 2>&1 && [ -x /usr/bin/cowsay ] && ok "-S cowsay (perl script, perl comes from pacman) works" || { no "-S cowsay"; tail -30 /tmp/out; }
+sp check | grep -q ok && ok "check after the installs" || no "check after"
+python bin/sunshine-portage -S --yes figlet >/dev/null 2>&1; pacman -S --noconfirm tree >/dev/null 2>&1; python bin/sunshine-portage map >/dev/null
+python bin/sunshine-portage -S --yes tree >/tmp/out 2>&1; [ $? = 1 ] && grep -q "already installed by pacman and owns /usr/bin/tree" /tmp/out && ok "-S of a pacman-owned name says so up front" || { no "pacman-owned message"; cat /tmp/out; }
+mkdir -p /srv/open; chmod 777 /srv/open
+cat > /var/db/repos/local/app-misc/userpriv-probe/userpriv-probe-2.ebuild <<'EBUILD'
+EAPI=8
+DESCRIPTION="sandbox probe"
+SLOT="0"
+LICENSE=MIT
+KEYWORDS=amd64
+S="${WORKDIR}"
+src_compile() { touch /srv/open/escape-probe 2>/dev/null && die "ebuild escaped the sandbox"; true; }
+src_install() { :; }
+EBUILD
+FEATURES="-ipc-sandbox -network-sandbox -pid-sandbox" emerge --oneshot =app-misc/userpriv-probe-2 >/tmp/out 2>&1; grep -q "ACCESS DENIED" /tmp/out && [ ! -e /srv/open/escape-probe ] && ok "the sandbox blocks a write outside the build tree" || { no "sandbox probe"; tail -20 /tmp/out; }
+timeout 1500 python bin/sunshine-portage -Syu --yes >/tmp/out 2>&1; rc=$?
+[ $rc = 0 ] && ! grep -qE "baselayout|sys-apps/openrc|net-misc/iputils" /tmp/out && ok "-Syu: sync and upgrade @selected, exit 0, no Gentoo system packages pulled in" || { no "-Syu rc=$rc"; tail -30 /tmp/out; }
+python bin/sunshine-portage -Qu >/dev/null 2>&1; [ $? -le 1 ] && ok "-Qu" || no "-Qu"
+python bin/sunshine-portage -R --yes jq >/tmp/out 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -e /usr/bin/jq ] && ok "-R jq removes it" || { no "-R jq rc=$rc"; tail -20 /tmp/out; }
+python bin/sunshine-portage -R --yes tree >/tmp/out 2>&1; [ $? = 1 ] && [ -x /usr/bin/tree ] && ok "-R of a pacman-owned package is refused and the file stays" || { no "-R pacman-owned"; cat /tmp/out; }
+sp check | grep -q ok && ok "check after update and removal" || no "check end"
+altered_packages >/tmp/sunshine-qkk-after2
+newly=$(comm -13 /tmp/sunshine-qkk-before2 /tmp/sunshine-qkk-after2)
+[ -z "$newly" ] && ok "pacman -Qkk unchanged after all of it" || no "Qkk newly altered: $newly"
 echo "FAILURES=$fail"; exit $fail
