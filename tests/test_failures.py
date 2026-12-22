@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Every test here reproduces a way the 0.1.0 code reported success (or merged files) although something had failed."""
 import io, os, shutil, subprocess, sys, tempfile, time, types, unittest
+from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import sunshine_portage as sp
@@ -29,11 +30,11 @@ class OwnershipMap(unittest.TestCase):
         self.assertFalse(os.path.exists(self.r + LIST), "a stale list must not survive a failed refresh")
 
     def test_database_version_file_is_not_a_package(self):
-        open(self.r + "/var/lib/pacman/local/ALPM_DB_VERSION", "w").write("9\n")
+        Path(self.r + "/var/lib/pacman/local/ALPM_DB_VERSION").write_text("9\n")
         sp.generate(self.env)
 
     def test_merged_usr_aliases_count_as_the_same_file(self):
-        open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a").write("obj /bin/bash abc 1\n")
+        with open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a") as f: f.write("obj /bin/bash abc 1\n")
         self.assertEqual(sp.generate(self.env)["owned_twice"], ["/usr/bin/bash"])
 
     def test_check_without_pacman_database_does_not_say_ok(self):
@@ -42,7 +43,7 @@ class OwnershipMap(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0); self.assertNotIn("ok:", p.stdout)
 
     def test_map_exits_nonzero_when_a_file_is_owned_twice(self):
-        open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a").write("obj /usr/bin/bash abc 1\n")
+        with open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a") as f: f.write("obj /usr/bin/bash abc 1\n")
         self.assertEqual(self.cli("map").returncode, 1)
 
     def cli(self, *a):
@@ -56,8 +57,8 @@ class Guard(unittest.TestCase):
 
     def run_guard(self, *files, extra=""):
         for f in files:
-            os.makedirs(os.path.dirname(self.img + f), exist_ok=True); open(self.img + f, "w").close()
-        script = open(os.path.join(HERE, "../data/bashrc.sunshine")).read()
+            os.makedirs(os.path.dirname(self.img + f), exist_ok=True); Path(self.img + f).touch()
+        script = Path(HERE, "../data/bashrc.sunshine").read_text()
         script = script.replace("/var/lib/", self.r + "/var/lib/")
         pre = 'die(){ echo "DIE $*"; exit 9; }; eerror(){ :; }; CATEGORY=a PF=b; EBUILD_PHASE=preinst; D=%s;\n' % self.img
         return subprocess.run(["bash", "-c", pre + extra + script], capture_output=True, text=True).returncode
@@ -70,7 +71,7 @@ class Guard(unittest.TestCase):
         self.assertEqual(self.run_guard("/usr/bin/new"), 9)
 
     def test_empty_list_refuses(self):
-        os.makedirs(self.r + "/var/lib/sunshine-portage"); open(self.r + LIST, "w").close()
+        os.makedirs(self.r + "/var/lib/sunshine-portage"); Path(self.r + LIST).touch()
         self.assertEqual(self.run_guard("/usr/bin/new"), 9)
 
     def test_list_older_than_the_pacman_database_refuses(self):
@@ -138,7 +139,7 @@ class Setup(unittest.TestCase):
 
     def test_binary_packages_require_signatures(self):
         self.run_setup("--binhost")
-        self.assertIn("binpkg-request-signature", open(self.r + "/etc/portage/sunshine.conf").read())
+        self.assertIn("binpkg-request-signature", Path(self.r + "/etc/portage/sunshine.conf").read_text())
 
     def test_without_a_tree_setup_is_incomplete(self):
         shutil.rmtree(self.r + "/var/db/repos/gentoo")
@@ -163,12 +164,12 @@ class Setup(unittest.TestCase):
         self.assertNotEqual(self.run_setup(), 0)
 
     def test_double_ownership_is_an_error(self):
-        open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a").write("obj /usr/bin/bash abc 1\n")
+        with open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a") as f: f.write("obj /usr/bin/bash abc 1\n")
         self.assertNotEqual(self.run_setup(), 0)
 
     def test_missing_guard_file_stops_the_merge(self):
         self.run_setup()
-        line = [l for l in open(self.r + "/etc/portage/bashrc").read().splitlines() if "bashrc.sunshine" in l][0]
+        line = [l for l in Path(self.r + "/etc/portage/bashrc").read_text().splitlines() if "bashrc.sunshine" in l][0]
         r = subprocess.run(["bash", "-c", "die(){ exit 9; }\n" + line.replace("/usr/share/", "/nonexistent/")], capture_output=True)
         self.assertEqual(r.returncode, 9)
 
@@ -193,7 +194,7 @@ class Run(unittest.TestCase):
     def guarded(self):
         sp.generate(self.env)
         os.makedirs(self.r + "/etc/portage", exist_ok=True)
-        open(self.r + "/etc/portage/bashrc", "w").write("source /usr/share/sunshine-portage/bashrc.sunshine || die x\n")
+        Path(self.r + "/etc/portage/bashrc").write_text("source /usr/share/sunshine-portage/bashrc.sunshine || die x\n")
 
     def test_install_without_pacman_is_midra_and_runs(self):
         shutil.rmtree(self.r + "/var/lib/pacman")

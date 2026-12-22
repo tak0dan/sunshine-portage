@@ -330,7 +330,11 @@ def _query_op(plan, fl, targets, m, env):
     sel = pkgs
     if fl.get("e"):
         world = env.p("/var/lib/portage/world")
-        w = set(open(world).read().split()) if os.path.exists(world) else set()
+        if os.path.exists(world):
+            with open(world) as f:
+                w = set(f.read().split())
+        else:
+            w = set()
         sel = [x for x in pkgs if f"{x[0]}/{_split_pv(x[1])[0]}" in w]
     if targets:
         sel = [x for x in sel if any(matches(resolve(t, m, env)[0] or t, x[0], x[1]) or t in x[1] for t in targets)]
@@ -354,12 +358,13 @@ def contents(d: str) -> list[str]:
     p = os.path.join(d, "CONTENTS")
     out = []
     if os.path.exists(p):
-        for line in open(p):
-            parts = line.rstrip("\n").split(" ")
-            if parts[0] == "obj" or parts[0] == "dir":
-                out.append(" ".join(parts[1:-2]) if parts[0] == "obj" else " ".join(parts[1:]))
-            elif parts[0] == "sym":
-                out.append(parts[1] if "->" not in parts else " ".join(parts[1:parts.index("->")]))
+        with open(p) as f:
+            for line in f:
+                parts = line.rstrip("\n").split(" ")
+                if parts[0] == "obj" or parts[0] == "dir":
+                    out.append(" ".join(parts[1:-2]) if parts[0] == "obj" else " ".join(parts[1:]))
+                elif parts[0] == "sym":
+                    out.append(parts[1] if "->" not in parts else " ".join(parts[1:parts.index("->")]))
     return out
 
 
@@ -373,7 +378,8 @@ def owner_of(path: str, pkgs) -> str | None:
 def _info(c: str, pv: str, d: str) -> str:
     def rd(n):
         try:
-            return open(os.path.join(d, n)).read().strip()
+            with open(os.path.join(d, n)) as f:
+                return f.read().strip()
         except OSError:
             return ""
     name, ver = _split_pv(pv)
@@ -439,12 +445,13 @@ def portage_files(env: Env) -> dict[str, str]:
     for c, pv, d in vdb(env):
         p = os.path.join(d, "CONTENTS")
         if os.path.exists(p):
-            for line in open(p, errors="surrogateescape"):
-                parts = line.rstrip("\n").split(" ")
-                if parts[0] == "obj":
-                    out[canonical("/" + " ".join(parts[1:-2]).lstrip("/"))] = f"{c}/{pv}"
-                elif parts[0] == "sym":
-                    out[canonical("/" + (" ".join(parts[1:parts.index("->")]) if "->" in parts else parts[1]).lstrip("/"))] = f"{c}/{pv}"
+            with open(p, errors="surrogateescape") as f:
+                for line in f:
+                    parts = line.rstrip("\n").split(" ")
+                    if parts[0] == "obj":
+                        out[canonical("/" + " ".join(parts[1:-2]).lstrip("/"))] = f"{c}/{pv}"
+                    elif parts[0] == "sym":
+                        out[canonical("/" + (" ".join(parts[1:parts.index("->")]) if "->" in parts else parts[1]).lstrip("/"))] = f"{c}/{pv}"
     return out
 
 

@@ -21,7 +21,8 @@ V3_FLAGS = {"avx2", "fma", "bmi1", "bmi2", "movbe", "f16c", "abm"}   # x86-64-v3
 
 def cpu_level(cpuinfo: str = "/proc/cpuinfo") -> str:
     try:
-        flags = set(re.search(r"^flags\s*:(.*)$", open(cpuinfo).read(), re.M).group(1).split())
+        with open(cpuinfo) as f:
+            flags = set(re.search(r"^flags\s*:(.*)$", f.read(), re.M).group(1).split())
     except (OSError, AttributeError):
         return "x86-64"
     return "x86-64-v3" if V3_FLAGS <= flags or (V3_FLAGS - {"abm"}) <= flags and "lzcnt" in flags else "x86-64"
@@ -43,7 +44,11 @@ def _write(path: str, text: str) -> None:
 
 
 def _ensure_line(path: str, line: str) -> None:
-    cur = open(path).read() if os.path.exists(path) else ""
+    if os.path.exists(path):
+        with open(path) as f:
+            cur = f.read()
+    else:
+        cur = ""
     if line not in cur.splitlines():
         _write(path, cur + ("" if cur.endswith("\n") or not cur else "\n") + line + "\n")
 

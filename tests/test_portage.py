@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import io, json, os, subprocess, sys, tempfile, unittest
+from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 import sunshine_portage as sp
@@ -9,7 +10,7 @@ from sunshine_portage import Env, translate, setup
 def mkroot():
     r = tempfile.mkdtemp()
     def w(path, text):
-        p = os.path.join(r, path.lstrip("/")); os.makedirs(os.path.dirname(p), exist_ok=True); open(p, "w").write(text)
+        p = Path(r, path.lstrip("/")); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(text)
     w("/var/db/pkg/app-text/tree-2.1.1/CONTENTS", "dir usr\nobj /usr/bin/tree abc 1\nsym /usr/bin/t -> tree 1\n")
     w("/var/db/pkg/app-text/tree-2.1.1/SLOT", "0\n"); w("/var/db/pkg/app-text/tree-2.1.1/DESCRIPTION", "list dirs\n")
     w("/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "obj /usr/bin/curl abc 1\n")
@@ -27,11 +28,11 @@ class FakeSystem:
         self.root, self.prefix, self.gemato, self.no_user = root, "", True, False
         self.fail, self.missing, self.log, self.sync_creates_tree, self.emerge_rc = set(), set(), [], False, 0
         key = root + setup.KEY
-        os.makedirs(os.path.dirname(key), exist_ok=True); open(key, "w").write("key\n")
+        os.makedirs(os.path.dirname(key), exist_ok=True); Path(key).write_text("key\n")
 
     def tree(self):
         os.makedirs(self.root + "/var/db/repos/gentoo/profiles/default/linux/amd64/23.0/systemd", exist_ok=True)
-        open(self.root + "/var/db/repos/gentoo/profiles/repo_name", "w").write("gentoo\n")
+        Path(self.root + "/var/db/repos/gentoo/profiles/repo_name").write_text("gentoo\n")
 
     def run(self, cmd, **kw):
         self.log.append(cmd)
@@ -161,12 +162,12 @@ class Ownership(unittest.TestCase):
         self.assertIn("sys-libs/glibc-2.40", s["provided"])
         self.assertIn("app-shells/bash-5.2.0", s["provided"])        # epoch and pkgrel stripped
         self.assertEqual(s["owned_twice"], [])
-        lst = open(self.r + "/var/lib/sunshine-portage/pacman-files").read().split("\n")
+        lst = Path(self.r + "/var/lib/sunshine-portage/pacman-files").read_text().split("\n")
         self.assertIn("/usr/bin/bash", lst); self.assertEqual(lst[:-1], sorted(lst[:-1])); self.assertNotIn("/usr/", lst)
-        self.assertIn("sys-libs/glibc-2.40", open(self.r + "/etc/portage/profile/package.provided").read())
+        self.assertIn("sys-libs/glibc-2.40", Path(self.r + "/etc/portage/profile/package.provided").read_text())
 
     def test_detects_double_ownership(self):
-        open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a").write("obj /usr/bin/bash abc 1\n")
+        with open(self.r + "/var/db/pkg/net-misc/curl-8.5.0-r1/CONTENTS", "a") as f: f.write("obj /usr/bin/bash abc 1\n")
         self.assertEqual(sp.generate(self.env)["owned_twice"], ["/usr/bin/bash"])
 
     def test_gentoo_version(self):
@@ -175,23 +176,23 @@ class Ownership(unittest.TestCase):
 
     def test_guard_script_blocks_collision(self):
         r = mkroot(); d = tempfile.mkdtemp()
-        os.makedirs(d + "/usr/bin"); open(d + "/usr/bin/bash", "w").close()
-        lst = r + "/pl"; open(lst, "w").write("/usr/bin/bash\n"); os.utime(lst, (2**31, 2**31))
-        script = open(os.path.join(HERE, "../data/bashrc.sunshine")).read().replace("/var/lib/sunshine-portage/pacman-files", lst)
+        os.makedirs(d + "/usr/bin"); Path(d + "/usr/bin/bash").touch()
+        lst = r + "/pl"; Path(lst).write_text("/usr/bin/bash\n"); os.utime(lst, (2**31, 2**31))
+        script = Path(HERE, "../data/bashrc.sunshine").read_text().replace("/var/lib/sunshine-portage/pacman-files", lst)
         pre = "die(){ echo DIE; exit 9; }; eerror(){ :; }; CATEGORY=a PF=b; EBUILD_PHASE=preinst; D=%s;\n"
         run = lambda D: subprocess.run(["bash", "-c", pre % D + script], capture_output=True, text=True)
         self.assertEqual(run(d).returncode, 9)
-        os.remove(d + "/usr/bin/bash"); open(d + "/usr/bin/other", "w").close()
+        os.remove(d + "/usr/bin/bash"); Path(d + "/usr/bin/other").touch()
         self.assertEqual(run(d).returncode, 0)
 
     def test_setup_idempotent(self):
         fake = FakeSystem(self.r); fake.tree(); env = fake.env()
         for _ in range(2): self.assertEqual(setup.main(["--binhost"], env), 0)
-        mk = open(self.r + "/etc/portage/make.conf").read()
+        mk = Path(self.r + "/etc/portage/make.conf").read_text()
         self.assertEqual(mk.count("source /etc/portage/sunshine.conf"), 1)
-        self.assertIn("getbinpkg", open(self.r + "/etc/portage/sunshine.conf").read())
+        self.assertIn("getbinpkg", Path(self.r + "/etc/portage/sunshine.conf").read_text())
         self.assertTrue(os.readlink(self.r + "/etc/portage/make.profile").endswith("23.0/systemd"))
-        self.assertIn("binpackages/23.0/", open(self.r + "/etc/portage/binrepos.conf/gentoobinhost.conf").read())
+        self.assertIn("binpackages/23.0/", Path(self.r + "/etc/portage/binrepos.conf/gentoobinhost.conf").read_text())
 
 
 if __name__ == "__main__":
@@ -202,6 +203,6 @@ class SyncChoice(unittest.TestCase):
     def test_webrsync_when_rsync_blocked(self):
         r = mkroot(); fake = FakeSystem(r); fake.tree(); env = fake.env()
         setup.main(["--webrsync"], env)
-        self.assertIn("sync-type = webrsync", open(r + "/etc/portage/repos.conf/gentoo.conf").read())
+        self.assertIn("sync-type = webrsync", Path(r + "/etc/portage/repos.conf/gentoo.conf").read_text())
         setup.main([], env)
-        self.assertIn("sync-type = rsync", open(r + "/etc/portage/repos.conf/gentoo.conf").read())
+        self.assertIn("sync-type = rsync", Path(r + "/etc/portage/repos.conf/gentoo.conf").read_text())
