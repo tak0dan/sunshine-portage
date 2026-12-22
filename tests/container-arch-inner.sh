@@ -25,8 +25,8 @@ altered_packages() {
   pacman -Qkk 2>&1 | awk '/altered files?/ && $0 !~ /, 0 altered/ { package=$1; sub(/:$/, "", package); print package }' | sort -u
 }
 altered_packages >/tmp/sunshine-qkk-before
-timeout 1500 python bin/sunshine-portage setup --sync >/tmp/out 2>&1; rc=$?; tail -4 /tmp/out
-[ $rc = 0 ] && ok "setup --sync: verified sync, profile, ownership map" || fatal "setup --sync (rc=$rc)"
+timeout 1500 python bin/sunshine-portage setup --sync --webrsync >/tmp/out 2>&1; rc=$?; tail -4 /tmp/out
+[ $rc = 0 ] && ok "setup --sync --webrsync: verified sync, profile, ownership map" || fatal "setup --sync --webrsync (rc=$rc)"
 features=$(portageq envvar FEATURES)
 case " $features " in *" userpriv "*) [ "$(id -u portage)" != 0 ] && ok "root ebuilds run as the non-root portage account" || fatal "portage account is root";; *) fatal "userpriv is absent from effective Portage features";; esac
 cp /etc/portage/make.conf /tmp/make.conf.safe
