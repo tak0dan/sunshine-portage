@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.2
+
+- Python and Meson builds work. Portage's `has_version`/`best_version` only read `/var/db/pkg`, so Gentoo's python eclass concluded that Arch's
+  Python (which is in `package.provided`) is not installed and `meson` (hence irssi and most modern projects) died in `python_setup`.
+  The Portage bashrc hook now asks `sunshine-portage has-version|best-version` as well, which answers from `package.provided`
+  (versions, slots and `:slot/subslot` are checked; USE dependencies are trusted). Nothing is written to `/var/db/pkg`; pacman stays the only owner.
+- `dev-lang/python-exec` (a `@system` package with no Arch twin) is installed first, once, by `-S`/`-Su` when it is missing, without its
+  `native-symlinks` (those would overwrite pacman's `/usr/bin/python*`); `map` writes the matching `package.use.force`/`package.use`.
+- `map` sets `LIBDIR_amd64="lib"` in `sunshine-provided.conf`: Gentoo's profile says `lib64`, Arch has no `/usr/lib64`, so pkg-config
+  and the linker looked where nothing is (irssi: "Dependency glib-2.0 not found").
+
 ## 0.3.1
 
 - setup creates the sandbox log directory through tmpfiles (no pacman -Qkk GID mismatch).

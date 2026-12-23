@@ -35,6 +35,10 @@ if a[0] in ("map", "check"):
         print("\n".join(both) if both else "ok: no file is owned twice"); sys.exit(1 if both else 0)
     except (MapError, OSError) as e:
         print(f"error: {e}", file=sys.stderr); sys.exit(2)
+if a[0] in ("has-version", "best-version"):     # called by the Portage bashrc hook for packages pacman supplies
+    from sunshine_portage import provided_query
+    rc, text = provided_query("best" if a[0] == "best-version" else "has", a[1:], Env(root=os.environ.get("SUNSHINE_PORTAGE_ROOT", "")))
+    sys.stdout.write(text); sys.exit(rc)
 if a[0] == "validate-map":
     bad = validate_map(load_map()); print("\n".join(bad) or "ok"); sys.exit(1 if bad else 0)
 if a[0] == "setup":

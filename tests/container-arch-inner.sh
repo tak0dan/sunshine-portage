@@ -110,6 +110,13 @@ timeout 1500 python bin/sunshine-portage -Syu --yes >/tmp/out 2>&1; rc=$?
 python bin/sunshine-portage -Qu >/dev/null 2>&1; [ $? -le 1 ] && ok "-Qu" || no "-Qu"
 python bin/sunshine-portage -R --yes jq >/tmp/out 2>&1; rc=$?
 [ $rc = 0 ] && [ ! -e /usr/bin/jq ] && ok "-R jq removes it" || { no "-R jq rc=$rc"; tail -20 /tmp/out; }
+# Python/Meson builds: Arch's Python is only in package.provided, which has_version cannot see; the bashrc hook answers for it
+pacman -Rdd --noconfirm meson >/dev/null 2>&1; pacman -S --noconfirm --needed pkgconf glib2 >/dev/null 2>&1; python bin/sunshine-portage map >/dev/null
+timeout 2400 python bin/sunshine-portage -S --yes irssi >/tmp/out 2>&1; rc=$?
+[ $rc = 0 ] && irssi --version | grep -q irssi && ok "-S irssi (meson + python eclass, python-exec first) works with Arch's Python" || { no "-S irssi rc=$rc"; grep -E "ERROR|python_setup|not found" /tmp/out | head; tail -20 /tmp/out; }
+[ -e /usr/lib/python-exec/python-exec2 ] && [ ! -e /usr/bin/python3.99 ] && [ "$(pacman -Qo /usr/bin/python3 2>/dev/null | grep -c python)" = 1 ] && ok "python-exec installed without taking pacman's /usr/bin/python links" || no "python-exec links"
+python bin/sunshine-portage -R --yes irssi >/tmp/out 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -e /usr/bin/irssi ] && [ ! -e /usr/sbin/irssi ] && ok "-R irssi removes it" || { no "-R irssi rc=$rc"; tail -20 /tmp/out; }
 python bin/sunshine-portage -R --yes tree >/tmp/out 2>&1; [ $? = 1 ] && [ -x /usr/bin/tree ] && ok "-R of a pacman-owned package is refused and the file stays" || { no "-R pacman-owned"; cat /tmp/out; }
 sp check | grep -q ok && ok "check after update and removal" || no "check end"
 altered_packages >/tmp/sunshine-qkk-after2

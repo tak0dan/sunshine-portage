@@ -17,3 +17,22 @@ if [[ ${EBUILD_PHASE} == preinst ]]; then
 		die "file collision with pacman (see /usr/share/doc/sunshine-portage)"
 	fi
 fi
+
+# Portage's has_version/best_version only read /var/db/pkg, so the python eclass would decide that Arch's own Python (package.provided) is
+# missing and every Python or Meson build would fail. Ask pacman's side too, once Portage itself has said no. Nothing is recorded anywhere.
+if [[ $(declare -f has_version) != *_sp_provided* ]] && declare -F ___best_version_and_has_version_common >/dev/null; then
+	# the common helper names the IPC command after its caller (FUNCNAME[1]), so the wrappers keep the original names and call it directly;
+	# the ': _sp_provided' no-op is the marker that stops a later phase (which restores these functions) from wrapping them again
+	has_version() {
+		: _sp_provided
+		___best_version_and_has_version_common "$@" && return 0
+		"${SUNSHINE_PORTAGE_BIN:-/usr/bin/sunshine-portage}" has-version "$@"
+	}
+	best_version() {
+		: _sp_provided
+		local _sp_r _sp_rc
+		_sp_r=$(___best_version_and_has_version_common "$@"); _sp_rc=$?
+		(( _sp_rc > 1 )) && return "${_sp_rc}"
+		if [[ -n ${_sp_r} ]]; then printf '%s\n' "${_sp_r}"; else "${SUNSHINE_PORTAGE_BIN:-/usr/bin/sunshine-portage}" best-version "$@" || true; fi
+	}
+fi

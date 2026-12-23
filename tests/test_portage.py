@@ -229,8 +229,26 @@ class Ownership(unittest.TestCase):
             q = Path(self.r, f"var/lib/pacman/local/{n}-{v.split(':')[-1]}"); q.mkdir(parents=True)
             (q / "files").write_text(f"%FILES%\nusr/bin/{n}\n")
         sp.generate(self.env)
-        self.assertEqual(Path(self.r, "etc/portage/sunshine-provided.conf").read_text().split("\n")[1:3],
+        self.assertEqual(Path(self.r, "etc/portage/sunshine-provided.conf").read_text().split("\n")[2:4],
                          ['WANT_AUTOMAKE="1.18"', 'WANT_AUTOCONF="2.72"'])
+        self.assertIn('LIBDIR_amd64="lib"', Path(self.r, "etc/portage/sunshine-provided.conf").read_text())   # Arch has no /usr/lib64
+
+    def test_python_exec_cannot_write_the_pacman_owned_python_links(self):
+        sp.generate(self.env)
+        self.assertIn("dev-lang/python-exec -native-symlinks", Path(self.r, "etc/portage/profile/package.use.force").read_text())
+        self.assertIn("dev-lang/python-exec -native-symlinks", Path(self.r, "etc/portage/package.use/sunshine-python-exec").read_text())
+
+    def test_python_exec_is_installed_first_when_missing(self):
+        Path(self.r, "var/db/repos/gentoo/dev-lang/python-exec").mkdir(parents=True)
+        plan = translate(["-S", "--noconfirm", "tree"], self.env)
+        self.assertEqual(plan.commands[0][:4], ["emerge", "--oneshot", "--noreplace", "--verbose"])
+        self.assertEqual(plan.commands[0][-1], "dev-lang/python-exec"); self.assertEqual(len(plan.commands), 2)
+        self.assertEqual(translate(["-Syu", "--noconfirm"], self.env).commands[-2][-1], "dev-lang/python-exec")
+        Path(self.r, "usr/lib/python-exec").mkdir(parents=True); Path(self.r, "usr/lib/python-exec/python-exec2").write_text("")
+        self.assertEqual(len(translate(["-S", "--noconfirm", "tree"], self.env).commands), 1)
+
+    def test_python_exec_step_is_skipped_without_a_tree(self):
+        self.assertEqual(len(translate(["-S", "--noconfirm", "tree"], self.env).commands), 1)
 
     def test_build_account_is_provided(self):
         Path(self.r, "etc").mkdir(exist_ok=True)
@@ -317,3 +335,74 @@ class SyncChoice(unittest.TestCase):
         self.assertIn("sync-type = webrsync", Path(r + "/etc/portage/repos.conf/gentoo.conf").read_text())
         setup.main([], env)
         self.assertIn("sync-type = rsync", Path(r + "/etc/portage/repos.conf/gentoo.conf").read_text())
+
+
+class ProvidedQuery(unittest.TestCase):
+    """Portage's has_version/best_version cannot see package.provided; the bashrc hook asks sunshine-portage instead."""
+    def setUp(self):
+        self.r = tempfile.mkdtemp(); self.env = Env(root=self.r)
+        Path(self.r, "etc/portage/profile").mkdir(parents=True)
+        Path(self.r, "etc/portage/profile/package.provided").write_text(
+            "# comment\ndev-lang/python-3.14.10\ndev-libs/openssl-3.5.1\ndev-python/setuptools-80.9.0\napp-misc/odd-1.0\n")
+        cache = Path(self.r, "var/db/repos/gentoo/metadata/md5-cache/dev-libs"); cache.mkdir(parents=True)
+        (cache / "openssl-3.5.1").write_text("EAPI=8\nSLOT=0/3\n")
+
+    def test_provided_packages_have_their_slots(self):
+        got = {cp: (v, s) for cp, v, s in sp.provided_packages(self.env)}
+        self.assertEqual(got["dev-lang/python"], ("3.14.10", "3.14"))        # python's slot is major.minor
+        self.assertEqual(got["dev-libs/openssl"], ("3.5.1", "0/3"))           # from the tree's metadata cache
+        self.assertEqual(got["dev-python/setuptools"], ("80.9.0", ""))        # unknown: trust the slot that is asked for
+        self.assertNotIn("# comment", got)
+
+    def test_no_provided_file_means_nothing_is_provided(self):
+        self.assertEqual(sp.provided_packages(Env(root=tempfile.mkdtemp())), [])
+
+    @unittest.skipUnless(__import__("importlib.util").util.find_spec("portage"), "needs Portage's python modules (the container test covers it)")
+    def test_atoms(self):
+        q = lambda *a: sp.provided_query("has", list(a), self.env)[0]
+        self.assertEqual(q("-b", "dev-lang/python:3.14"), 0)
+        self.assertEqual(q("dev-lang/python:3.13"), 1)                      # another slot is not installed
+        self.assertEqual(q(">=dev-lang/python-3.12"), 0); self.assertEqual(q("<dev-lang/python-3.10"), 1)
+        self.assertEqual(q("dev-lang/python:3.14[xml(+)]"), 0)              # USE dependencies cannot be checked: trust pacman's build
+        self.assertEqual(q("dev-libs/openssl:0/3"), 0); self.assertEqual(q("dev-libs/openssl:0/4"), 1)
+        self.assertEqual(q("dev-python/setuptools:0"), 0)
+        self.assertEqual(q("dev-python/nothing"), 1); self.assertEqual(q("!dev-lang/python"), 1); self.assertEqual(q("not an atom"), 1)
+        self.assertEqual(sp.provided_query("best", [">=dev-lang/python-3.12"], self.env), (0, "dev-lang/python-3.14.10\n"))
+
+
+class BashrcHook(unittest.TestCase):
+    """The hook, run by a real bash with a stand-in for Portage's helper (which names the IPC command after its caller)."""
+    def run_hook(self, body):
+        d = tempfile.mkdtemp()
+        Path(d, "asksp").write_text('#!/bin/sh\necho "asked $*" >&2\neval "atom=\\${$#}"; [ "$atom" = "dev-lang/python:3.14" ] && { [ "$1" = best-version ] && echo dev-lang/python-3.14.10; exit 0; }\nexit 1\n')
+        os.chmod(Path(d, "asksp"), 0o755)
+        script = f'''
+___best_version_and_has_version_common() {{ echo "ipc ${{FUNCNAME[1]}} $*" >&2; [[ $* == *dev-libs/real* ]] && {{ [[ ${{FUNCNAME[1]}} == best_version ]] && echo dev-libs/real-1; return 0; }}; return 1; }}
+has_version() {{ ___best_version_and_has_version_common "$@"; }}
+best_version() {{ ___best_version_and_has_version_common "$@"; }}
+export SUNSHINE_PORTAGE_BIN={d}/asksp
+source {HERE}/../data/bashrc.sunshine
+{body}'''
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+
+    def test_installed_package_is_answered_by_portage_alone(self):
+        r = self.run_hook("has_version dev-libs/real; echo rc=$?")
+        self.assertIn("rc=0", r.stdout); self.assertNotIn("asked", r.stderr)
+        self.assertIn("ipc has_version", r.stderr)                           # the original caller name reaches the helper
+
+    def test_provided_package_is_found_after_portage_says_no(self):
+        r = self.run_hook("has_version -b dev-lang/python:3.14; echo rc=$?; has_version dev-lang/python:3.99; echo rc=$?")
+        self.assertEqual(r.stdout.split(), ["rc=0", "rc=1"])
+
+    def test_best_version_prints_portages_answer_or_the_provided_one(self):
+        r = self.run_hook("best_version dev-libs/real; best_version dev-lang/python:3.14; best_version dev-nothing/x; echo rc=$?")
+        self.assertEqual(r.stdout.split(), ["dev-libs/real-1", "dev-lang/python-3.14.10", "rc=0"])
+        self.assertIn("ipc best_version", r.stderr)
+
+    def test_sourcing_twice_does_not_stack_wrappers(self):
+        r = self.run_hook(f"source {HERE}/../data/bashrc.sunshine; declare -f has_version | grep -c _sp_provided; has_version dev-lang/python:3.14; echo rc=$?")
+        self.assertEqual(r.stdout.split(), ["1", "rc=0"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -295,6 +295,15 @@ def translate(argv: list[str], env: Env | None = None) -> Plan:
     return _query_op(plan, fl, targets, m, env)
 
 
+def python_exec_step(plan, ask, env):
+    """Gentoo's @system carries dev-lang/python-exec, which has no Arch twin and which the Python-based ebuilds assume is there (their
+    /usr/bin scripts are symlinks to python-exec2). @system belongs to pacman here, so install it by itself, first, when it is missing."""
+    if os.path.exists(env.p("/usr/lib/python-exec/python-exec2")) or not os.path.isdir(env.p(f"{env.tree}/dev-lang/python-exec")):
+        return
+    plan.commands.append(["emerge", *ask, "--oneshot", "--noreplace", "--verbose", "dev-lang/python-exec"])
+    plan.notes.append("installing dev-lang/python-exec first: Gentoo's Python programs run through it and nothing on the Arch side provides it")
+
+
 def _sync_op(plan, fl, targets, m, env, ask):
     n = plan.notes.append
     if fl.get("y") and not targets and not fl.get("u"):
@@ -337,6 +346,7 @@ def _sync_op(plan, fl, targets, m, env, ask):
         if targets:
             plan.error, plan.status = "-Su takes no package names; use -S NAME to install or -Syu to upgrade everything", 2
             return plan
+        python_exec_step(plan, ask, env)
         plan.commands.append(["emerge", *ask, "--update", "--deep", "--newuse", "--with-bdeps=y", "@selected"])
         n("-Su upgrades what you installed with Portage plus its dependencies (@selected, not Gentoo's @system, which pacman owns) "
           "and rebuilds packages whose USE flags changed")
@@ -359,6 +369,7 @@ def _sync_op(plan, fl, targets, m, env, ask):
     else:
         n("without --needed Portage would reinstall an installed package; "
           "pacman -S reinstalls too, but a Gentoo reinstall rebuilds from source")
+    python_exec_step(plan, ask, env)
     plan.commands.append(["emerge", *flags, "--verbose", *atoms])
     n("Portage builds from source unless a binary package from the binary host is available (see: sunshine-portage setup --binhost)")
     return plan
@@ -485,6 +496,69 @@ def gentoo_version(pv: str) -> str | None:
     return m.group(0) if m else None
 
 
+def provided_packages(env: Env) -> list[tuple[str, str, str]]:
+    """(category/name, version, slot) for every line of package.provided. The slot is read from the Gentoo tree's metadata cache when that
+    exact version is there; dev-lang/python's slot is always major.minor; otherwise it is unknown ("" = trust whatever slot is asked for)."""
+    out = []
+    try:
+        lines = open(env.p("/etc/portage/profile/package.provided"), errors="replace").read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        m = re.match(r"^([A-Za-z0-9+_.-]+/[A-Za-z0-9+_-]+?)-(\d[^\s]*)$", line)
+        if not m or line.startswith("#"):
+            continue
+        cp, ver = m.groups()
+        slot = ""
+        pm = re.match(r"^(\d+)\.(\d+)", ver)
+        if cp == "dev-lang/python" and pm:
+            slot = f"{pm.group(1)}.{pm.group(2)}"
+        else:
+            try:
+                for l in open(env.p(f"{env.tree}/metadata/md5-cache/{cp}-{ver}")):
+                    if l.startswith("SLOT="):
+                        slot = l[5:].strip()
+                        break
+            except OSError:
+                pass
+        out.append((cp, ver, slot))
+    return out
+
+
+def provided_query(kind: str, args: list[str], env: Env) -> tuple[int, str]:
+    """Answer has_version / best_version for packages that pacman supplies. Portage's ebuild helpers only look at /var/db/pkg, so the
+    Gentoo python eclass (has_version -b dev-lang/python:3.14) would otherwise decide that Arch's own Python is not installed and refuse
+    to build anything that needs it. Nothing is written: pacman stays the only owner. Returns (exit status, text to print)."""
+    atom_s = next((a for a in reversed(args) if not a.startswith("-")), "")
+    if not atom_s:
+        return 1, ""
+    try:
+        from portage.dep import Atom, match_from_list
+        from portage.versions import _pkg_str
+        atom = Atom(atom_s, allow_repo=True, allow_wildcard=True)
+        atom = atom.without_use if atom.use else atom
+    except Exception:
+        return 1, ""
+    if atom.blocker:
+        return 1, ""
+    cands = []
+    for cp, ver, slot in provided_packages(env):
+        if cp != atom.cp:
+            continue
+        slot = slot or (atom.slot or "0")
+        if atom.slot and atom.slot != slot.split("/")[0] and atom.slot != slot:
+            continue
+        try:
+            cands.append(_pkg_str(f"{cp}-{ver}", slot=slot, repo=None))
+        except Exception:
+            continue
+    hit = match_from_list(atom.without_slot if atom.slot else atom, cands)
+    if not hit:
+        return 1, ""
+    return 0, (str(hit[-1]) + "\n") if kind == "best" else ""
+
+
 class MapError(Exception):
     """The ownership map cannot be trusted. Callers must fail; an empty or partial map would disable the guard."""
 
@@ -607,9 +681,18 @@ def generate(env: Env, m: dict | None = None) -> dict:
             want.append(f'{var}="{mm.group(1)}"\n')
     os.makedirs(env.p("/etc/portage"), exist_ok=True)
     with open(env.p("/etc/portage/sunshine-provided.conf"), "w") as f:
-        f.write("# generated by sunshine-portage map; do not edit\n" + "".join(want))
+        f.write("# generated by sunshine-portage map; do not edit\n"
+                # Gentoo's amd64 profile says lib64; Arch has /usr/lib only, so pkg-config and the linker would look where nothing is
+                'LIBDIR_amd64="lib"\n' + "".join(want))
+    use_dir = env.p("/etc/portage/package.use")
+    if os.path.isdir(use_dir) or not os.path.lexists(use_dir):
+        os.makedirs(use_dir, exist_ok=True)       # python-exec's native-symlinks would write /usr/bin/python*, which pacman owns
+        with open(os.path.join(use_dir, "sunshine-python-exec"), "w") as f:
+            f.write("# generated by sunshine-portage map; do not edit\ndev-lang/python-exec -native-symlinks\n")
     os.makedirs(state, exist_ok=True)
     os.makedirs(env.p("/etc/portage/profile"), exist_ok=True)
+    with open(env.p("/etc/portage/profile/package.use.force"), "w") as f:     # the profile forces native-symlinks on; user config cannot undo that
+        f.write("# generated by sunshine-portage map; do not edit\ndev-lang/python-exec -native-symlinks\n")
     with open(env.p("/etc/portage/profile/package.provided"), "w") as f:
         f.write("# generated by sunshine-portage map; do not edit. These are owned by pacman.\n" + "".join(x + "\n" for x in prov))
     with open(listing + ".new", "w", errors="surrogateescape") as f:
