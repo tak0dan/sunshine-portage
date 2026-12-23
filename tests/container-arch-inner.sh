@@ -5,7 +5,8 @@ sp(){ python /sp/bin/sunshine-portage "$@"; }
 fatal(){ echo "FAIL $1"; exit 1; }
 get(){ curl -sfL -o "/tmp/${1##*/}" "$1" && echo "$2  /tmp/${1##*/}" | sha256sum -c --quiet; }
 pacman -Syu --noconfirm --needed python python-installer python-requests rsync wget gnupg base-devel meson ninja >/dev/null 2>&1 || fatal pacman-deps
-cp -r /src /sp; cd /sp; install -D data/bashrc.sunshine /usr/share/sunshine-portage/bashrc.sunshine
+cp -r /src /sp; cd /sp; ln -s /sp/bin/sunshine-portage /usr/bin/sunshine-portage;   # the package installs /usr/bin/sunshine-portage, which the bashrc hook calls
+ install -D data/bashrc.sunshine /usr/share/sunshine-portage/bashrc.sunshine
 files=https://files.pythonhosted.org/packages
 get $files/py3/p/portage/portage-3.0.77-py3-none-any.whl 8e21cd1fd93ebfd713859217e17df0fd5e50872fda76bb3bd4c37eebc1e16f14 || fatal wheel
 python -m installer --destdir=/tmp/wheel /tmp/portage-3.0.77-py3-none-any.whl >/dev/null && cp -a /tmp/wheel/. / || fatal wheel-install

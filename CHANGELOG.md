@@ -9,7 +9,8 @@
 - `dev-lang/python-exec` (a `@system` package with no Arch twin) is installed first, once, by `-S`/`-Su` when it is missing, without its
   `native-symlinks` (those would overwrite pacman's `/usr/bin/python*`); `map` writes the matching `package.use.force`/`package.use`.
 - `map` sets `LIBDIR_amd64="lib"` in `sunshine-provided.conf`: Gentoo's profile says `lib64`, Arch has no `/usr/lib64`, so pkg-config
-  and the linker looked where nothing is (irssi: "Dependency glib-2.0 not found").
+  and the linker looked where nothing is (irssi: "Dependency glib-2.0 not found"). It also sets `FEATURES="-multilib-strict"`: that QA check
+  treats every 64-bit library in `/usr/lib` as a mistake, and `/usr/lib` is where Arch keeps them.
 
 ## 0.3.1
 

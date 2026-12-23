@@ -229,9 +229,11 @@ class Ownership(unittest.TestCase):
             q = Path(self.r, f"var/lib/pacman/local/{n}-{v.split(':')[-1]}"); q.mkdir(parents=True)
             (q / "files").write_text(f"%FILES%\nusr/bin/{n}\n")
         sp.generate(self.env)
-        self.assertEqual(Path(self.r, "etc/portage/sunshine-provided.conf").read_text().split("\n")[2:4],
+        self.assertEqual(Path(self.r, "etc/portage/sunshine-provided.conf").read_text().split("\n")[3:5],
                          ['WANT_AUTOMAKE="1.18"', 'WANT_AUTOCONF="2.72"'])
-        self.assertIn('LIBDIR_amd64="lib"', Path(self.r, "etc/portage/sunshine-provided.conf").read_text())   # Arch has no /usr/lib64
+        conf = Path(self.r, "etc/portage/sunshine-provided.conf").read_text()
+        self.assertIn('LIBDIR_amd64="lib"', conf)                         # Arch has no /usr/lib64
+        self.assertIn('FEATURES="-multilib-strict"', conf)
 
     def test_python_exec_cannot_write_the_pacman_owned_python_links(self):
         sp.generate(self.env)
