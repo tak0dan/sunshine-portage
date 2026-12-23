@@ -1,3 +1,5 @@
+[English](README.md) | [Українська](README.uk.md) | [Español](README.es.md) | [Français](README.fr.md)
+
 # sunshine-portage
 
 Pacman-style commands for Gentoo Portage, for the Priorus and Midra suns of SunshineOS (GPL-3.0-or-later).
