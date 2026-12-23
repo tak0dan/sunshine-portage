@@ -2,7 +2,7 @@
 
 # sunshine-portage
 
-Comandos al estilo pacman para Gentoo Portage, para los soles Priorus y Midra de SunshineOS (GPL-3.0-or-later).
+Comandos al estilo pacman para Gentoo Portage, para los Suns Priorus y Midra de SunshineOS (GPL-3.0-or-later).
 
     sunshine-portage -Syu                  # sincroniza el árbol, actualiza lo que instaló Portage (@selected)
     sunshine-portage -S --needed firefox   # emerge www-client/firefox (las notas explican el nombre y los indicadores USE)
