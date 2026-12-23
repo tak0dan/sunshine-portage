@@ -107,9 +107,9 @@ def _setup(args: list[str], env: Env) -> int:
     if binhost and not env.which("getuto"):
         raise SetupError("getuto is missing; binary packages could not be signature-checked (omit --binhost to build from source)")
     ensure_user(env)
-    if os.path.isdir(env.p("/var/log/sandbox")):          # gentoo-sandbox is installed: its log directory belongs to the portage group
-        env.run(["chown", "root:portage", "/var/log/sandbox"])
-        os.chmod(env.p("/var/log/sandbox"), 0o770)
+    tmpfiles = env.p("/usr/lib/tmpfiles.d/gentoo-sandbox.conf")
+    if os.path.exists(tmpfiles):          # gentoo-sandbox: its log directory belongs to the portage group, made by tmpfiles so pacman -Qkk stays clean
+        env.run(["systemd-tmpfiles", "--create", "/usr/lib/tmpfiles.d/gentoo-sandbox.conf"])
     webrsync = "--webrsync" in args or not (env.root or "--rsync" in args or rsync_reachable())
     sync = (f"sync-type = webrsync\nsync-uri = https://distfiles.gentoo.org/snapshots\n" if webrsync
             else f"sync-type = rsync\nsync-uri = {RSYNC_URI}\n")

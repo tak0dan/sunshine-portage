@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- setup creates the sandbox log directory through tmpfiles (no pacman -Qkk GID mismatch).
+
 ## 0.3.0
 
 - `package.provided` now covers everything pacman has installed that Gentoo also has (same-name packages, `python-x` -> `dev-python/x`, names a
